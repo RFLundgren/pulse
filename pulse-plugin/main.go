@@ -222,8 +222,14 @@ func generateSnapshot(username string, period string) {
 	pdk.SetVar(snapshotKey, snapshotJSON)
 }
 
-//go:wasmexport nd_get_lyrics
-func ndGetLyrics() int32 {
+//go:wasmexport nd_on_init
+func ndOnInit() int32 {
+	pdk.Log(pdk.LogInfo, "Pulse: Plugin Initialized!")
+	return 0
+}
+
+//go:wasmexport nd_lyrics_get_lyrics
+func ndLyricsGetLyrics() int32 {
 	var input LyricsInput
 	if err := pdk.InputJSON(&input); err != nil {
 		pdk.Log(pdk.LogError, "Pulse: Failed to parse lyrics input")
@@ -269,7 +275,6 @@ func ndGetLyrics() int32 {
 		return 0
 	}
 
-	pdk.Log(pdk.LogInfo, "Pulse: Artist did not match PULSE")
 	return 0
 }
 
