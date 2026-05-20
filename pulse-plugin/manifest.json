@@ -7,7 +7,7 @@
   "author": "Gemini CLI",
   "capabilities": [
     "scrobbler",
-    "lyrics_provider"
+    "metadata_agent"
   ],
   "permissions": {
     "kvstore": {

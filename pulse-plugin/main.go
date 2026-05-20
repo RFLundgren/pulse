@@ -75,18 +75,14 @@ type RankedItem struct {
 	ImageURL string `json:"image_url,omitempty"`
 }
 
-// Lyrics Provider Input
-type LyricsInput struct {
-	Title    string `json:"title"`
-	Artist   string `json:"artist"`
-	Album    string `json:"album"`
-	Path     string `json:"path"`
-	Duration int    `json:"duration"`
+// Metadata Agent Input (Simplified)
+type MetadataInput struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
 }
 
-type LyricsOutput struct {
-	Lyrics string `json:"lyrics"`
-	Synced bool   `json:"synced"`
+type MetadataOutput struct {
+	Biography string `json:"biography,omitempty"`
 }
 
 // Plugin Configuration
@@ -222,33 +218,24 @@ func generateSnapshot(username string, period string) {
 	pdk.SetVar(snapshotKey, snapshotJSON)
 }
 
-//go:wasmexport nd_on_init
-func nd_on_init() int32 {
-	// Simplify to ensure stable startup. 
-	// Do NOT call pdk.Log here as the runtime might not be fully ready.
-	return 0
-}
-
-//go:wasmexport nd_lyrics_get
-func nd_lyrics_get() int32 {
-	var input LyricsInput
+//go:wasmexport nd_get_artist_info
+func nd_get_artist_info() int32 {
+	var input MetadataInput
 	if err := pdk.InputJSON(&input); err != nil {
 		return 0
 	}
 
-	// The "Lyrics Hack": 
-	if strings.ToUpper(input.Artist) == "PULSE" {
-		
-		// Trigger Mock Data Generation
-		if strings.Contains(strings.ToUpper(input.Title), "DEBUG:GENERATE_MOCK_DATA") {
-			generateMockData("admin")
-			output := LyricsOutput{Lyrics: "{\"status\": \"Mock data generated successfully.\"}", Synced: false}
-			pdk.OutputJSON(output)
-			return 0
-		}
+	// Trigger Mock Data Generation
+	if strings.Contains(input.ID, "GENERATE_MOCK_DATA") {
+		generateMockData("admin")
+		output := MetadataOutput{Biography: "{\"status\": \"Mock data generated successfully.\"}"}
+		pdk.OutputJSON(output)
+		return 0
+	}
 
+	if strings.HasPrefix(input.ID, "PULSE") {
 		username := "admin"
-		period := input.Title 
+		period := input.ID
 		
 		if strings.Contains(period, ":") {
 			parts := strings.Split(period, ":")
@@ -258,12 +245,12 @@ func nd_lyrics_get() int32 {
 		snapshotKey := fmt.Sprintf("snapshot:%s:%s", username, period)
 		snapshotData := pdk.GetVar(snapshotKey)
 		if snapshotData == nil {
-			output := LyricsOutput{Lyrics: "{\"error\": \"No data for this period yet.\"}", Synced: false}
+			output := MetadataOutput{Biography: "{\"error\": \"No data for this period yet.\"}"}
 			pdk.OutputJSON(output)
 			return 0
 		}
 		
-		output := LyricsOutput{Lyrics: string(snapshotData), Synced: false}
+		output := MetadataOutput{Biography: string(snapshotData)}
 		pdk.OutputJSON(output)
 		return 0
 	}
