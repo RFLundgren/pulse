@@ -1,7 +1,7 @@
 # Makefile for Navidrome Pulse Plugin
 
 PLUGIN_NAME = pulse
-WASM_FILE = $(PLUGIN_NAME).wasm
+WASM_FILE = plugin.wasm
 MANIFEST = manifest.json
 NDP_FILE = $(PLUGIN_NAME).ndp
 
