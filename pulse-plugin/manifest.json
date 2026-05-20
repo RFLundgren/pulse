@@ -7,7 +7,8 @@
   "author": "Gemini CLI",
   "capabilities": [
     "scrobbler",
-    "metadata_agent"
+    "metadata_agent",
+    "lifecycle"
   ],
   "permissions": {
     "kvstore": {
@@ -42,6 +43,12 @@
           "description": "How many days to keep raw play logs. 0 = Keep forever.",
           "default": 90,
           "minimum": 0
+        },
+        "seedMockData": {
+          "type": "boolean",
+          "title": "Seed Mock Data on Start",
+          "description": "Auto-generate 30 days of mock play data on first load (for testing).",
+          "default": false
         }
       }
     },
@@ -63,6 +70,10 @@
         {
           "type": "Control",
           "scope": "#/properties/retentionDays"
+        },
+        {
+          "type": "Control",
+          "scope": "#/properties/seedMockData"
         }
       ]
     }

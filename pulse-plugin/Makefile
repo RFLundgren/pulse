@@ -10,12 +10,12 @@ NDP_FILE = $(PLUGIN_NAME).ndp
 all: build package
 
 build:
-	@echo "Building Wasm module with TinyGo..."
-	tinygo build -o $(WASM_FILE) -target=wasi main.go
+	@echo "Building Wasm module..."
+	GOOS=wasip1 GOARCH=wasm go build -o $(WASM_FILE) .
 
 package: build
 	@echo "Packaging into $(NDP_FILE)..."
-	powershell.exe -NoProfile -Command "Compress-Archive -Path $(WASM_FILE), $(MANIFEST) -DestinationPath $(NDP_FILE) -Force"
+	powershell.exe -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; if (Test-Path '$(NDP_FILE)') { Remove-Item '$(NDP_FILE)' }; \$$z = [System.IO.Compression.ZipFile]::Open('$(NDP_FILE)', 'Create'); [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(\$$z, '$(WASM_FILE)', '$(WASM_FILE)') | Out-Null; [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(\$$z, '$(MANIFEST)', '$(MANIFEST)') | Out-Null; \$$z.Dispose()"
 
 clean:
 	@echo "Cleaning up..."

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -10,50 +11,57 @@ import (
 	"github.com/extism/go-pdk"
 )
 
-// Data structures for Navidrome scrobble events
+// ── Navidrome API types (field names must match capabilities YAML exactly) ──
+
+type ArtistRequest struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	MBID string `json:"mbid,omitempty"`
+}
+
+type ArtistBiographyResponse struct {
+	Biography string `json:"biography"`
+}
+
 type TrackInfo struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Artist      string `json:"artist"`
-	Album       string `json:"album"`
-	Duration    int    `json:"duration"`
-	Genre       string `json:"genre"`
-	ArtistID    string `json:"artistId"`
+	ID          string  `json:"id"`
+	Title       string  `json:"title"`
+	Artist      string  `json:"artist"`
+	AlbumArtist string  `json:"albumArtist"`
+	Album       string  `json:"album"`
+	Duration    float64 `json:"duration"`
+	Genre       string  `json:"genre"`
 }
 
-type UserInfo struct {
-	Username string `json:"username"`
-}
-
-type ScrobbleInput struct {
+// ScrobbleRequest matches nd_scrobbler_scrobble input schema.
+type ScrobbleRequest struct {
+	Username  string    `json:"username"`
 	Track     TrackInfo `json:"track"`
-	User      UserInfo  `json:"user"`
-	Timestamp string    `json:"timestamp"`
-	Source    string    `json:"source"`
+	Timestamp int64     `json:"timestamp"` // Unix seconds
 }
 
-// Internal log entry format for KVStore
+// ── Internal storage types ──
+
 type PlayLogEntry struct {
-	Timestamp string `json:"t"`
-	TrackID   string `json:"tid"`
-	TrackName string `json:"tn,omitempty"`
-	Artist    string `json:"a"`
-	ArtistID  string `json:"aid,omitempty"`
-	Duration  int    `json:"d"`
-	Genre     string `json:"g"`
-	Source    string `json:"s"`
+	Timestamp string  `json:"t"`
+	TrackID   string  `json:"tid"`
+	TrackName string  `json:"tn,omitempty"`
+	Artist    string  `json:"a"`
+	Duration  float64 `json:"d"`
+	Genre     string  `json:"g"`
 }
 
-// Data structures for the Snapshot JSON
+// ── Snapshot output types ──
+
+// Snapshot holds aggregated listening stats for one period.
 type Snapshot struct {
-	Period     string            `json:"period"`
-	TotalTime  int               `json:"total_minutes"`
-	TopArtists []RankedItem      `json:"top_artists"`
-	TopGenres  []RankedItem      `json:"top_genres"`
-	Sources    map[string]int    `json:"sources"`
-	Obsession  *ObsessionStat    `json:"obsession,omitempty"`
-	Persona    *PersonaStat      `json:"persona,omitempty"`
-	Summary    string            `json:"summary"`
+	Period     string         `json:"period"`
+	TotalTime  int            `json:"total_minutes"`
+	TopArtists []RankedItem   `json:"top_artists"`
+	TopGenres  []RankedItem   `json:"top_genres"`
+	Obsession  *ObsessionStat `json:"obsession,omitempty"`
+	Persona    *PersonaStat   `json:"persona,omitempty"`
+	Summary    string         `json:"summary"`
 }
 
 type PersonaStat struct {
@@ -70,58 +78,34 @@ type ObsessionStat struct {
 }
 
 type RankedItem struct {
-	Name     string `json:"name"`
-	Count    int    `json:"count"`
-	ImageURL string `json:"image_url,omitempty"`
+	Name  string `json:"name"`
+	Count int    `json:"count"`
 }
 
-// Lyrics Provider Input
-type LyricsInput struct {
-	Title    string `json:"title"`
-	Artist   string `json:"artist"`
-	Album    string `json:"album"`
-	Duration int    `json:"duration"`
+// PulseData is the full payload returned in the biography field.
+type PulseData struct {
+	Weekly  map[string]Snapshot `json:"weekly"`
+	Monthly map[string]Snapshot `json:"monthly"`
+	Yearly  map[string]Snapshot `json:"yearly"`
 }
 
-// Plugin Configuration
 type PluginConfig struct {
 	EnableWeekly  bool `json:"enableWeekly"`
 	EnableMonthly bool `json:"enableMonthly"`
 	EnableYearly  bool `json:"enableYearly"`
 	RetentionDays int  `json:"retentionDays"`
+	SeedMockData  bool `json:"seedMockData"`
 }
 
-// Internal helper for aggregation
 type aggState struct {
-	TotalDuration int
-	ArtistCounts  map[string]int
-	GenreCounts   map[string]int
-	SourceCounts  map[string]int
-	ArtistIDs     map[string]string
+	TotalDuration    float64
+	ArtistCounts     map[string]int
+	GenreCounts      map[string]int
 	DailyTrackCounts map[string]map[string]int
 	TrackMetadata    map[string]PlayLogEntry
 }
 
-// rankMap converts a map of counts to a sorted slice of RankedItems
-func rankMap(m map[string]int, limit int, artistIDs map[string]string) []RankedItem {
-	items := make([]RankedItem, 0, len(m))
-	for k, v := range m {
-		item := RankedItem{Name: k, Count: v}
-		if artistIDs != nil {
-			if id, ok := artistIDs[k]; ok {
-				item.ImageURL = fmt.Sprintf("/rest/getCoverArt.view?id=%s&size=300", id)
-			}
-		}
-		items = append(items, item)
-	}
-	sort.Slice(items, func(i, j int) bool {
-		return items[i].Count > items[j].Count
-	})
-	if len(items) > limit {
-		return items[:limit]
-	}
-	return items
-}
+// ── Config ──
 
 func getConfig() PluginConfig {
 	var config PluginConfig
@@ -133,29 +117,115 @@ func getConfig() PluginConfig {
 	return config
 }
 
-// pruneLogs deletes logs older than the retention period
-func pruneLogs(username string, retentionDays int) {
-	if retentionDays <= 0 { return }
+// ── KVStore index helpers ──
+
+func addToLogIndex(username, key string) {
+	indexKey := fmt.Sprintf("log_index:%s", username)
+	var keys []string
+	if data := pdk.GetVar(indexKey); data != nil {
+		json.Unmarshal(data, &keys)
+	}
+	keys = append(keys, key)
+	data, _ := json.Marshal(keys)
+	pdk.SetVar(indexKey, data)
 }
 
-// generateSnapshot iterates through logs for a specific period and aggregates stats
-func generateSnapshot(username string, period string) {
+func addToSnapshotIndex(username, period string) {
+	indexKey := fmt.Sprintf("snapshot_index:%s", username)
+	var periods []string
+	if data := pdk.GetVar(indexKey); data != nil {
+		json.Unmarshal(data, &periods)
+	}
+	for _, p := range periods {
+		if p == period {
+			return
+		}
+	}
+	periods = append(periods, period)
+	data, _ := json.Marshal(periods)
+	pdk.SetVar(indexKey, data)
+}
+
+// ── Aggregation helpers ──
+
+func rankMap(m map[string]int, limit int) []RankedItem {
+	items := make([]RankedItem, 0, len(m))
+	for k, v := range m {
+		items = append(items, RankedItem{Name: k, Count: v})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Count > items[j].Count })
+	if len(items) > limit {
+		return items[:limit]
+	}
+	return items
+}
+
+// entryMatchesPeriod returns true if the log entry falls within the given period.
+// Period formats: "2026-05" (monthly), "2026" (yearly), "2026-W20" (weekly).
+func entryMatchesPeriod(entry PlayLogEntry, period string) bool {
+	if strings.Contains(period, "-W") {
+		parts := strings.Split(period, "-W")
+		if len(parts) != 2 {
+			return false
+		}
+		year, week := 0, 0
+		fmt.Sscanf(parts[0], "%d", &year)
+		fmt.Sscanf(parts[1], "%d", &week)
+		t, err := time.Parse(time.RFC3339, entry.Timestamp)
+		if err != nil {
+			return false
+		}
+		y, w := t.ISOWeek()
+		return y == year && w == week
+	}
+	return strings.HasPrefix(entry.Timestamp, period)
+}
+
+// ── Core snapshot generation ──
+
+func generateSnapshot(username, period string) {
 	state := aggState{
 		ArtistCounts:     make(map[string]int),
 		GenreCounts:      make(map[string]int),
-		SourceCounts:     make(map[string]int),
-		ArtistIDs:        make(map[string]string),
 		DailyTrackCounts: make(map[string]map[string]int),
 		TrackMetadata:    make(map[string]PlayLogEntry),
 	}
 
-	knownArtistsKey := fmt.Sprintf("known_artists:%s", username)
-	knownData := pdk.GetVar(knownArtistsKey)
-	knownMap := make(map[string]bool)
-	if knownData != nil {
-		json.Unmarshal(knownData, &knownMap)
+	var logKeys []string
+	if data := pdk.GetVar(fmt.Sprintf("log_index:%s", username)); data != nil {
+		json.Unmarshal(data, &logKeys)
 	}
 
+	for _, key := range logKeys {
+		data := pdk.GetVar(key)
+		if data == nil {
+			continue
+		}
+		var entry PlayLogEntry
+		if err := json.Unmarshal(data, &entry); err != nil {
+			continue
+		}
+		if !entryMatchesPeriod(entry, period) {
+			continue
+		}
+		state.TotalDuration += entry.Duration
+		state.ArtistCounts[entry.Artist]++
+		state.GenreCounts[entry.Genre]++
+		if len(entry.Timestamp) >= 10 {
+			date := entry.Timestamp[:10]
+			if state.DailyTrackCounts[date] == nil {
+				state.DailyTrackCounts[date] = make(map[string]int)
+			}
+			state.DailyTrackCounts[date][entry.TrackID]++
+			state.TrackMetadata[entry.TrackID] = entry
+		}
+	}
+
+	// Discovery / persona tracking
+	knownMap := make(map[string]bool)
+	if data := pdk.GetVar(fmt.Sprintf("known_artists:%s", username)); data != nil {
+		json.Unmarshal(data, &knownMap)
+	}
 	discoveryCount := 0
 	newArtists := []string{}
 	for artist := range state.ArtistCounts {
@@ -165,8 +235,8 @@ func generateSnapshot(username string, period string) {
 			knownMap[artist] = true
 		}
 	}
-	updatedKnownData, _ := json.Marshal(knownMap)
-	pdk.SetVar(knownArtistsKey, updatedKnownData)
+	updatedKnown, _ := json.Marshal(knownMap)
+	pdk.SetVar(fmt.Sprintf("known_artists:%s", username), updatedKnown)
 
 	totalArtists := len(state.ArtistCounts)
 	discoveryScore := 0
@@ -174,124 +244,210 @@ func generateSnapshot(username string, period string) {
 		discoveryScore = (discoveryCount * 100) / totalArtists
 	}
 	style := "Loyalist"
-	if discoveryScore > 50 { style = "Explorer" } else if discoveryScore > 20 { style = "Tastemaker" }
-	persona := &PersonaStat{ DiscoveryScore: discoveryScore, NewArtists: newArtists, Style: style }
+	if discoveryScore > 50 {
+		style = "Explorer"
+	} else if discoveryScore > 20 {
+		style = "Tastemaker"
+	}
+	persona := &PersonaStat{DiscoveryScore: discoveryScore, NewArtists: newArtists, Style: style}
 
+	// Obsession: track played >3 times in one day
 	var topObsession *ObsessionStat
 	maxPlays := 0
 	for date, tracks := range state.DailyTrackCounts {
 		for trackID, count := range tracks {
 			if count > maxPlays && count > 3 {
 				maxPlays = count
-				metadata := state.TrackMetadata[trackID]
-				topObsession = &ObsessionStat{ TrackName: metadata.TrackName, Artist: metadata.Artist, PlayCount: count, Date: date }
+				meta := state.TrackMetadata[trackID]
+				topObsession = &ObsessionStat{TrackName: meta.TrackName, Artist: meta.Artist, PlayCount: count, Date: date}
 			}
 		}
 	}
 
-	topArtists := rankMap(state.ArtistCounts, 5, state.ArtistIDs)
-	totalMinutes := state.TotalDuration / 60
-	summary := fmt.Sprintf("In %s, you listened to %d minutes of music. Your top artist was %s, and you were a %s with %d discoveries!", 
-		period, totalMinutes, "nobody", style, discoveryCount)
-	if len(topArtists) > 0 { summary = strings.Replace(summary, "nobody", topArtists[0].Name, 1) }
+	topArtists := rankMap(state.ArtistCounts, 5)
+	totalMinutes := int(state.TotalDuration / 60)
+	topArtistName := "nobody"
+	if len(topArtists) > 0 {
+		topArtistName = topArtists[0].Name
+	}
+	summary := fmt.Sprintf("In %s, you listened to %d minutes of music. Your top artist was %s, and you were a %s with %d discoveries!",
+		period, totalMinutes, topArtistName, style, discoveryCount)
 
 	snapshot := Snapshot{
 		Period:     period,
 		TotalTime:  totalMinutes,
 		TopArtists: topArtists,
-		TopGenres:  rankMap(state.GenreCounts, 5, nil),
-		Sources:    state.SourceCounts,
+		TopGenres:  rankMap(state.GenreCounts, 5),
 		Obsession:  topObsession,
 		Persona:    persona,
 		Summary:    summary,
 	}
 
 	snapshotJSON, _ := json.Marshal(snapshot)
-	snapshotKey := fmt.Sprintf("snapshot:%s:%s", username, period)
-	pdk.SetVar(snapshotKey, snapshotJSON)
+	pdk.SetVar(fmt.Sprintf("snapshot:%s:%s", username, period), snapshotJSON)
+	addToSnapshotIndex(username, period)
 }
 
-//go:wasmexport nd_lyrics_get
-func nd_lyrics_get() int32 {
-	var input LyricsInput
-	if err := pdk.InputJSON(&input); err != nil {
-		return 0
-	}
-
-	// The "Stealth Hack": 
-	// We handle any request where Artist == PULSE
-	if strings.ToUpper(input.Artist) == "PULSE" {
-		
-		// 1. Debug Trigger
-		if strings.Contains(strings.ToUpper(input.Title), "GENERATE_MOCK_DATA") {
-			generateMockData("admin")
-			pdk.OutputString("{\"status\": \"Mock data generated successfully.\"}")
-			return 0
-		}
-
-		// 2. Snapshot Retrieval
-		username := "admin"
-		period := input.Title 
-		if strings.Contains(period, ":") {
-			parts := strings.Split(period, ":")
-			period = parts[len(parts)-1]
-		}
-
-		snapshotKey := fmt.Sprintf("snapshot:%s:%s", username, period)
-		snapshotData := pdk.GetVar(snapshotKey)
-		if snapshotData == nil {
-			pdk.OutputString("{\"error\": \"No data for this period yet.\"}")
-			return 0
-		}
-		
-		pdk.OutputString(string(snapshotData))
-		return 0
-	}
-
-	return 0
-}
-
-//go:wasmexport nd_scheduler_run
-func nd_scheduler_run() int32 {
-	config := getConfig()
+// generatePendingSnapshots checks today's date and generates any snapshots that are due.
+// Skips generation if the snapshot already exists in KVStore.
+func generatePendingSnapshots(username string, config PluginConfig) {
 	now := time.Now()
+
 	if config.EnableWeekly && now.Weekday() == time.Monday {
-		_, week := now.ISOWeek()
-		period := fmt.Sprintf("%d-W%02d", now.Year(), week-1)
-		generateSnapshot("admin", period)
+		lastWeek := now.AddDate(0, 0, -7)
+		year, week := lastWeek.ISOWeek()
+		period := fmt.Sprintf("%d-W%02d", year, week)
+		if pdk.GetVar(fmt.Sprintf("snapshot:%s:%s", username, period)) == nil {
+			generateSnapshot(username, period)
+		}
 	}
+
 	if config.EnableMonthly && now.Day() == 1 {
-		lastMonth := now.AddDate(0, -1, 0).Format("2006-01")
-		generateSnapshot("admin", lastMonth)
+		period := now.AddDate(0, -1, 0).Format("2006-01")
+		if pdk.GetVar(fmt.Sprintf("snapshot:%s:%s", username, period)) == nil {
+			generateSnapshot(username, period)
+		}
 	}
+
 	if config.EnableYearly && now.Month() == time.January && now.Day() == 1 {
-		lastYear := fmt.Sprintf("%d", now.Year()-1)
-		generateSnapshot("admin", lastYear)
+		period := fmt.Sprintf("%d", now.Year()-1)
+		if pdk.GetVar(fmt.Sprintf("snapshot:%s:%s", username, period)) == nil {
+			generateSnapshot(username, period)
+		}
 	}
-	pruneLogs("admin", config.RetentionDays)
-	return 0
 }
 
-//go:wasmexport nd_scrobble
-func nd_scrobble() int32 {
-	var input ScrobbleInput
-	if err := pdk.InputJSON(&input); err != nil { return 1 }
-	entry := PlayLogEntry{ Timestamp: input.Timestamp, TrackID: input.Track.ID, TrackName: input.Track.Title, Artist: input.Track.Artist, ArtistID: input.Track.ArtistID, Duration: input.Track.Duration, Genre: input.Track.Genre, Source: input.Source }
-	entryJSON, _ := json.Marshal(entry)
-	key := fmt.Sprintf("logs:%s:%d", input.User.Username, time.Now().UnixNano())
-	pdk.SetVar(key, entryJSON)
-	return 0
+// loadAllSnapshots reads every stored snapshot and organises them by type.
+func loadAllSnapshots(username string) PulseData {
+	result := PulseData{
+		Weekly:  make(map[string]Snapshot),
+		Monthly: make(map[string]Snapshot),
+		Yearly:  make(map[string]Snapshot),
+	}
+
+	var periods []string
+	if data := pdk.GetVar(fmt.Sprintf("snapshot_index:%s", username)); data != nil {
+		json.Unmarshal(data, &periods)
+	}
+
+	for _, period := range periods {
+		data := pdk.GetVar(fmt.Sprintf("snapshot:%s:%s", username, period))
+		if data == nil {
+			continue
+		}
+		var snap Snapshot
+		if err := json.Unmarshal(data, &snap); err != nil {
+			continue
+		}
+		switch {
+		case strings.Contains(period, "-W"):
+			result.Weekly[period] = snap
+		case len(period) == 4: // "2026" → yearly
+			result.Yearly[period] = snap
+		default: // "2026-05" → monthly
+			result.Monthly[period] = snap
+		}
+	}
+
+	return result
 }
 
 func generateMockData(username string) {
 	now := time.Now()
 	for i := 0; i < 30; i++ {
-		ts := now.AddDate(0, 0, -i).Format(time.RFC3339)
-		entry := PlayLogEntry{ Timestamp: ts, TrackID: "mock_1", TrackName: "Mock Song", Artist: "Mock Artist", Duration: 180, Genre: "Mock Genre", Source: "Mock" }
+		day := now.AddDate(0, 0, -i)
+		entry := PlayLogEntry{
+			Timestamp: day.Format(time.RFC3339),
+			TrackID:   "mock_1",
+			TrackName: "Mock Song",
+			Artist:    "Mock Artist",
+			Duration:  180,
+			Genre:     "Mock Genre",
+		}
 		data, _ := json.Marshal(entry)
-		key := fmt.Sprintf("logs:%s:%d", username, now.AddDate(0, 0, -i).UnixNano())
+		key := fmt.Sprintf("logs:%s:%d", username, day.UnixNano())
 		pdk.SetVar(key, data)
+		addToLogIndex(username, key)
 	}
+}
+
+// ── Plugin exports ──
+
+// nd_on_init is called once after the plugin loads.
+// It seeds mock data (if configured) and generates any snapshots due today.
+//
+//go:wasmexport nd_on_init
+func nd_on_init() int32 {
+	config := getConfig()
+
+	if config.SeedMockData {
+		if pdk.GetVar(fmt.Sprintf("log_index:%s", "admin")) == nil {
+			generateMockData("admin")
+		}
+	}
+
+	generatePendingSnapshots("admin", config)
+	return 0
+}
+
+// nd_get_artist_biography intercepts requests for artist "PULSE" and returns
+// all stored weekly, monthly, and yearly snapshots as JSON in the biography field.
+// For any other artist it returns ErrNotFound so Navidrome tries other agents.
+//
+//go:wasmexport nd_get_artist_biography
+func nd_get_artist_biography() int32 {
+	var input ArtistRequest
+	if err := pdk.InputJSON(&input); err != nil {
+		pdk.SetError(err)
+		return -1
+	}
+
+	if strings.ToUpper(input.Name) != "PULSE" {
+		pdk.SetError(errors.New("not found"))
+		return -1
+	}
+
+	config := getConfig()
+
+	// Auto-seed if the library has never had any plays
+	if pdk.GetVar(fmt.Sprintf("log_index:%s", "admin")) == nil {
+		generateMockData("admin")
+		now := time.Now()
+		generateSnapshot("admin", now.Format("2006-01"))
+		generateSnapshot("admin", fmt.Sprintf("%d", now.Year()))
+	}
+
+	// Generate any snapshots that are due today
+	generatePendingSnapshots("admin", config)
+
+	pulseData := loadAllSnapshots("admin")
+	pulseJSON, _ := json.Marshal(pulseData)
+
+	pdk.OutputJSON(ArtistBiographyResponse{Biography: string(pulseJSON)})
+	return 0
+}
+
+// nd_scrobbler_scrobble records a completed play to KVStore.
+//
+//go:wasmexport nd_scrobbler_scrobble
+func nd_scrobbler_scrobble() int32 {
+	var input ScrobbleRequest
+	if err := pdk.InputJSON(&input); err != nil {
+		return 1
+	}
+	entry := PlayLogEntry{
+		Timestamp: time.Unix(input.Timestamp, 0).UTC().Format(time.RFC3339),
+		TrackID:   input.Track.ID,
+		TrackName: input.Track.Title,
+		Artist:    input.Track.Artist,
+		Duration:  input.Track.Duration,
+		Genre:     input.Track.Genre,
+	}
+	entryJSON, _ := json.Marshal(entry)
+	key := fmt.Sprintf("logs:%s:%d", input.Username, time.Now().UnixNano())
+	pdk.SetVar(key, entryJSON)
+	addToLogIndex(input.Username, key)
+	return 0
 }
 
 func main() {}
