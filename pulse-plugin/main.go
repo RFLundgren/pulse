@@ -223,34 +223,30 @@ func generateSnapshot(username string, period string) {
 }
 
 //go:wasmexport nd_on_init
-func ndOnInit() int32 {
-	pdk.Log(pdk.LogInfo, "Pulse: Plugin Loaded Successfully (nd_on_init)")
+func nd_on_init() int32 {
+	// Simplify to ensure stable startup. 
+	// Do NOT call pdk.Log here as the runtime might not be fully ready.
 	return 0
 }
 
 //go:wasmexport nd_lyrics_get
-func ndLyricsGet() int32 {
+func nd_lyrics_get() int32 {
 	var input LyricsInput
 	if err := pdk.InputJSON(&input); err != nil {
-		pdk.Log(pdk.LogError, "Pulse: Failed to parse lyrics input")
 		return 0
 	}
 
-	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: nd_lyrics_get called - Artist: [%s], Title: [%s]", input.Artist, input.Title))
-
 	// The "Lyrics Hack": 
 	if strings.ToUpper(input.Artist) == "PULSE" {
-		pdk.Log(pdk.LogInfo, "Pulse: Artist matches PULSE")
 		
+		// Trigger Mock Data Generation
 		if strings.Contains(strings.ToUpper(input.Title), "DEBUG:GENERATE_MOCK_DATA") {
-			pdk.Log(pdk.LogInfo, "Pulse: DEBUG TRIGGER DETECTED")
 			generateMockData("admin")
 			output := LyricsOutput{Lyrics: "{\"status\": \"Mock data generated successfully.\"}", Synced: false}
 			pdk.OutputJSON(output)
 			return 0
 		}
 
-		pdk.Log(pdk.LogInfo, "Pulse: SNAPSHOT REQUEST DETECTED")
 		username := "admin"
 		period := input.Title 
 		
@@ -262,13 +258,11 @@ func ndLyricsGet() int32 {
 		snapshotKey := fmt.Sprintf("snapshot:%s:%s", username, period)
 		snapshotData := pdk.GetVar(snapshotKey)
 		if snapshotData == nil {
-			pdk.Log(pdk.LogInfo, "Pulse: No snapshot found for key: "+snapshotKey)
 			output := LyricsOutput{Lyrics: "{\"error\": \"No data for this period yet.\"}", Synced: false}
 			pdk.OutputJSON(output)
 			return 0
 		}
 		
-		pdk.Log(pdk.LogInfo, "Pulse: Found snapshot data, outputting...")
 		output := LyricsOutput{Lyrics: string(snapshotData), Synced: false}
 		pdk.OutputJSON(output)
 		return 0
@@ -278,8 +272,7 @@ func ndLyricsGet() int32 {
 }
 
 //go:wasmexport nd_scheduler_run
-func ndSchedulerRun() int32 {
-	pdk.Log(pdk.LogInfo, "Pulse: Scheduler running...")
+func nd_scheduler_run() int32 {
 	config := getConfig()
 	now := time.Now()
 	if config.EnableWeekly && now.Weekday() == time.Monday {
@@ -300,21 +293,18 @@ func ndSchedulerRun() int32 {
 }
 
 //go:wasmexport nd_scrobble
-func ndScrobble() int32 {
+func nd_scrobble() int32 {
 	var input ScrobbleInput
-	if err := pdk.InputJSON(&input); err != nil { pdk.SetError(err); return 1 }
+	if err := pdk.InputJSON(&input); err != nil { return 1 }
 	entry := PlayLogEntry{ Timestamp: input.Timestamp, TrackID: input.Track.ID, TrackName: input.Track.Title, Artist: input.Track.Artist, ArtistID: input.Track.ArtistID, Duration: input.Track.Duration, Genre: input.Track.Genre, Source: input.Source }
 	entryJSON, _ := json.Marshal(entry)
 	key := fmt.Sprintf("logs:%s:%d", input.User.Username, time.Now().UnixNano())
 	
 	pdk.SetVar(key, entryJSON)
-	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse logged: %s by %s (%s)", input.Track.Title, input.Track.Artist, input.Source))
-	
 	return 0
 }
 
 func generateMockData(username string) {
-	pdk.Log(pdk.LogInfo, "Pulse: Generating mock data logic started...")
 	now := time.Now()
 	for i := 0; i < 30; i++ {
 		ts := now.AddDate(0, 0, -i).Format(time.RFC3339)
@@ -331,7 +321,6 @@ func generateMockData(username string) {
 		key := fmt.Sprintf("logs:%s:%d", username, now.AddDate(0, 0, -i).UnixNano())
 		pdk.SetVar(key, data)
 	}
-	pdk.Log(pdk.LogInfo, "Pulse: Mock data generation finished.")
 }
 
 func main() {}
