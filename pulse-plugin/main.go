@@ -224,19 +224,19 @@ func generateSnapshot(username string, period string) {
 
 //go:wasmexport nd_on_init
 func ndOnInit() int32 {
-	pdk.Log(pdk.LogInfo, "Pulse: Plugin Initialized!")
+	pdk.Log(pdk.LogInfo, "Pulse: Plugin Loaded Successfully (nd_on_init)")
 	return 0
 }
 
-//go:wasmexport nd_lyrics_get_lyrics
-func ndLyricsGetLyrics() int32 {
+//go:wasmexport nd_lyrics_get
+func ndLyricsGet() int32 {
 	var input LyricsInput
 	if err := pdk.InputJSON(&input); err != nil {
 		pdk.Log(pdk.LogError, "Pulse: Failed to parse lyrics input")
 		return 0
 	}
 
-	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: RECEIVED Lyrics request - Artist: [%s], Title: [%s]", input.Artist, input.Title))
+	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: nd_lyrics_get called - Artist: [%s], Title: [%s]", input.Artist, input.Title))
 
 	// The "Lyrics Hack": 
 	if strings.ToUpper(input.Artist) == "PULSE" {
@@ -247,7 +247,6 @@ func ndLyricsGetLyrics() int32 {
 			generateMockData("admin")
 			output := LyricsOutput{Lyrics: "{\"status\": \"Mock data generated successfully.\"}", Synced: false}
 			pdk.OutputJSON(output)
-			pdk.Log(pdk.LogInfo, "Pulse: Outputting mock data success JSON")
 			return 0
 		}
 
@@ -280,6 +279,7 @@ func ndLyricsGetLyrics() int32 {
 
 //go:wasmexport nd_scheduler_run
 func ndSchedulerRun() int32 {
+	pdk.Log(pdk.LogInfo, "Pulse: Scheduler running...")
 	config := getConfig()
 	now := time.Now()
 	if config.EnableWeekly && now.Weekday() == time.Monday {
@@ -299,7 +299,7 @@ func ndSchedulerRun() int32 {
 	return 0
 }
 
-//go:wasmexport nd_scrobbler_scrobble
+//go:wasmexport nd_scrobble
 func ndScrobble() int32 {
 	var input ScrobbleInput
 	if err := pdk.InputJSON(&input); err != nil { pdk.SetError(err); return 1 }
