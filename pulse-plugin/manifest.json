@@ -14,5 +14,44 @@
     "users": {
       "reason": "Required to associate scrobble events with users."
     }
+  },
+  "config": {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "enableWeekly": {
+          "type": "boolean",
+          "title": "Enable Weekly Snapshots",
+          "default": false
+        },
+        "enableMonthly": {
+          "type": "boolean",
+          "title": "Enable Monthly Snapshots",
+          "default": true
+        },
+        "enableYearly": {
+          "type": "boolean",
+          "title": "Enable Yearly Snapshots",
+          "default": true
+        }
+      }
+    },
+    "uischema": {
+      "type": "VerticalLayout",
+      "elements": [
+        {
+          "type": "Control",
+          "scope": "#/properties/enableWeekly"
+        },
+        {
+          "type": "Control",
+          "scope": "#/properties/enableMonthly"
+        },
+        {
+          "type": "Control",
+          "scope": "#/properties/enableYearly"
+        }
+      ]
+    }
   }
 }

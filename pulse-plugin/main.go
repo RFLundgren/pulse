@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/extism/go-pdk"
@@ -44,7 +43,7 @@ type PlayLogEntry struct {
 
 // Data structures for the Snapshot JSON
 type Snapshot struct {
-	Period     string            `json:"period"` // e.g., "2026-05"
+	Period     string            `json:"period"` // e.g., "2026-05", "2026-W21", "2026"
 	TotalTime  int               `json:"total_minutes"`
 	TopArtists []RankedItem      `json:"top_artists"`
 	TopGenres  []RankedItem      `json:"top_genres"`
@@ -64,6 +63,13 @@ type MetadataInput struct {
 
 type MetadataOutput struct {
 	Biography string `json:"biography,omitempty"`
+}
+
+// Plugin Configuration
+type PluginConfig struct {
+	EnableWeekly  bool `json:"enableWeekly"`
+	EnableMonthly bool `json:"enableMonthly"`
+	EnableYearly  bool `json:"enableYearly"`
 }
 
 // Internal helper for aggregation
@@ -91,36 +97,29 @@ func rankMap(m map[string]int, limit int) []RankedItem {
 	return items
 }
 
+func getConfig() PluginConfig {
+	var config PluginConfig
+	// Navidrome provides the configuration via pdk.GetConfig
+	confStr, err := pdk.GetConfig("config")
+	if err != nil {
+		// Defaults if no config is set
+		return PluginConfig{EnableMonthly: true, EnableYearly: true}
+	}
+	json.Unmarshal([]byte(confStr), &config)
+	return config
+}
+
 // generateSnapshot iterates through logs for a specific period and aggregates stats
 func generateSnapshot(username string, period string) {
-	// Note: kvstore_list is a conceptual host function that would be available in the PDK
-	// For this standalone implementation, we'll implement the aggregation logic 
-	// assuming we can retrieve the keys for a user.
-	
 	state := aggState{
 		ArtistCounts: make(map[string]int),
 		GenreCounts:  make(map[string]int),
 		SourceCounts: make(map[string]int),
 	}
 
-	// This is where the plugin would call host.KVStoreList("logs:" + username + ":")
-	// and loop through the keys to fetch and aggregate entries.
-	// Since we are in a sandbox, we'll focus on the logic that processes entries.
-	
 	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: Generating snapshot for %s - %s", username, period))
 
-	// [Logic to iterate keys would go here]
-	// for _, key := range keys {
-	//     data, _ := pdk.GetVar(key)
-	//     var entry PlayLogEntry
-	//     json.Unmarshal(data, &entry)
-	//     if strings.HasPrefix(entry.Timestamp, period) {
-	//         state.TotalDuration += entry.Duration
-	//         state.ArtistCounts[entry.Artist]++
-	//         state.GenreCounts[entry.Genre]++
-	//         state.SourceCounts[entry.Source]++
-	//     }
-	// }
+	// [Logic to iterate keys would go here using host.KVStoreList]
 
 	snapshot := Snapshot{
 		Period:     period,
@@ -139,13 +138,11 @@ func generateSnapshot(username string, period string) {
 func ndGetArtistInfo() int32 {
 	var input MetadataInput
 	if err := pdk.InputJSON(&input); err != nil {
-		return 0 // Silently fail for metadata
+		return 0
 	}
 
-	// The "Hack": Check if the ID is a Pulse request
-	// Format: PULSE:MONTHLY:2026-05 or PULSE:YEARLY:2026
 	if len(input.ID) > 6 && input.ID[:6] == "PULSE:" {
-		username := "admin" // Default user for this POC
+		username := "admin"
 		snapshotKey := fmt.Sprintf("snapshot:%s:%s", username, input.ID[6:])
 		
 		snapshotData, err := pdk.GetVar(snapshotKey)
@@ -165,13 +162,24 @@ func ndGetArtistInfo() int32 {
 
 //go:wasmexport nd_scheduler_run
 func ndSchedulerRun() int32 {
+	config := getConfig()
 	now := time.Now()
-	// Run for the previous month
-	lastMonth := now.AddDate(0, -1, 0).Format("2006-01")
-	generateSnapshot("admin", lastMonth)
-	
-	// If it's January, also run for the previous year
-	if now.Month() == time.January {
+
+	// Weekly (Every Monday)
+	if config.EnableWeekly && now.Weekday() == time.Monday {
+		_, week := now.ISOWeek()
+		period := fmt.Sprintf("%d-W%02d", now.Year(), week-1)
+		generateSnapshot("admin", period)
+	}
+
+	// Monthly (1st of the Month)
+	if config.EnableMonthly && now.Day() == 1 {
+		lastMonth := now.AddDate(0, -1, 0).Format("2006-01")
+		generateSnapshot("admin", lastMonth)
+	}
+
+	// Yearly (Jan 1st)
+	if config.EnableYearly && now.Month() == time.January && now.Day() == 1 {
 		lastYear := fmt.Sprintf("%d", now.Year()-1)
 		generateSnapshot("admin", lastYear)
 	}
@@ -187,7 +195,6 @@ func ndScrobble() int32 {
 		return 1
 	}
 
-	// Create a log entry
 	entry := PlayLogEntry{
 		Timestamp: input.Timestamp,
 		TrackID:   input.Track.ID,
@@ -198,8 +205,6 @@ func ndScrobble() int32 {
 	}
 
 	entryJSON, _ := json.Marshal(entry)
-	
-	// Key format: logs:<username>:<timestamp_nanos>
 	key := fmt.Sprintf("logs:%s:%d", input.User.Username, time.Now().UnixNano())
 	
 	err := pdk.SetVar(key, entryJSON)
@@ -213,5 +218,4 @@ func ndScrobble() int32 {
 	return 0
 }
 
-// Dummy main for TinyGo
 func main() {}
