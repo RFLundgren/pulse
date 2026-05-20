@@ -75,14 +75,12 @@ type RankedItem struct {
 	ImageURL string `json:"image_url,omitempty"`
 }
 
-// Metadata Agent Input (Simplified)
-type MetadataInput struct {
-	ID   string `json:"id"`
-	Type string `json:"type"`
-}
-
-type MetadataOutput struct {
-	Biography string `json:"biography,omitempty"`
+// Lyrics Provider Input
+type LyricsInput struct {
+	Title    string `json:"title"`
+	Artist   string `json:"artist"`
+	Album    string `json:"album"`
+	Duration int    `json:"duration"`
 }
 
 // Plugin Configuration
@@ -138,7 +136,6 @@ func getConfig() PluginConfig {
 // pruneLogs deletes logs older than the retention period
 func pruneLogs(username string, retentionDays int) {
 	if retentionDays <= 0 { return }
-	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: Pruning logs for %s older than %d days", username, retentionDays))
 }
 
 // generateSnapshot iterates through logs for a specific period and aggregates stats
@@ -151,8 +148,6 @@ func generateSnapshot(username string, period string) {
 		DailyTrackCounts: make(map[string]map[string]int),
 		TrackMetadata:    make(map[string]PlayLogEntry),
 	}
-
-	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: Generating snapshot for %s - %s", username, period))
 
 	knownArtistsKey := fmt.Sprintf("known_artists:%s", username)
 	knownData := pdk.GetVar(knownArtistsKey)
@@ -195,12 +190,10 @@ func generateSnapshot(username string, period string) {
 	}
 
 	topArtists := rankMap(state.ArtistCounts, 5, state.ArtistIDs)
-	topArtistName := "nobody"
-	if len(topArtists) > 0 { topArtistName = topArtists[0].Name }
-
 	totalMinutes := state.TotalDuration / 60
-	summary := fmt.Sprintf("In %s, you listened to %d minutes of music. Your top artist was %s, and you were a %s with %d new artist discoveries!", 
-		period, totalMinutes, topArtistName, style, discoveryCount)
+	summary := fmt.Sprintf("In %s, you listened to %d minutes of music. Your top artist was %s, and you were a %s with %d discoveries!", 
+		period, totalMinutes, "nobody", style, discoveryCount)
+	if len(topArtists) > 0 { summary = strings.Replace(summary, "nobody", topArtists[0].Name, 1) }
 
 	snapshot := Snapshot{
 		Period:     period,
@@ -218,25 +211,27 @@ func generateSnapshot(username string, period string) {
 	pdk.SetVar(snapshotKey, snapshotJSON)
 }
 
-//go:wasmexport nd_get_artist_info
-func nd_get_artist_info() int32 {
-	var input MetadataInput
+//go:wasmexport nd_lyrics_get
+func nd_lyrics_get() int32 {
+	var input LyricsInput
 	if err := pdk.InputJSON(&input); err != nil {
 		return 0
 	}
 
-	// Trigger Mock Data Generation
-	if strings.Contains(input.ID, "GENERATE_MOCK_DATA") {
-		generateMockData("admin")
-		output := MetadataOutput{Biography: "{\"status\": \"Mock data generated successfully.\"}"}
-		pdk.OutputJSON(output)
-		return 0
-	}
-
-	if strings.HasPrefix(input.ID, "PULSE") {
-		username := "admin"
-		period := input.ID
+	// The "Stealth Hack": 
+	// We handle any request where Artist == PULSE
+	if strings.ToUpper(input.Artist) == "PULSE" {
 		
+		// 1. Debug Trigger
+		if strings.Contains(strings.ToUpper(input.Title), "GENERATE_MOCK_DATA") {
+			generateMockData("admin")
+			pdk.OutputString("{\"status\": \"Mock data generated successfully.\"}")
+			return 0
+		}
+
+		// 2. Snapshot Retrieval
+		username := "admin"
+		period := input.Title 
 		if strings.Contains(period, ":") {
 			parts := strings.Split(period, ":")
 			period = parts[len(parts)-1]
@@ -245,13 +240,11 @@ func nd_get_artist_info() int32 {
 		snapshotKey := fmt.Sprintf("snapshot:%s:%s", username, period)
 		snapshotData := pdk.GetVar(snapshotKey)
 		if snapshotData == nil {
-			output := MetadataOutput{Biography: "{\"error\": \"No data for this period yet.\"}"}
-			pdk.OutputJSON(output)
+			pdk.OutputString("{\"error\": \"No data for this period yet.\"}")
 			return 0
 		}
 		
-		output := MetadataOutput{Biography: string(snapshotData)}
-		pdk.OutputJSON(output)
+		pdk.OutputString(string(snapshotData))
 		return 0
 	}
 
@@ -286,7 +279,6 @@ func nd_scrobble() int32 {
 	entry := PlayLogEntry{ Timestamp: input.Timestamp, TrackID: input.Track.ID, TrackName: input.Track.Title, Artist: input.Track.Artist, ArtistID: input.Track.ArtistID, Duration: input.Track.Duration, Genre: input.Track.Genre, Source: input.Source }
 	entryJSON, _ := json.Marshal(entry)
 	key := fmt.Sprintf("logs:%s:%d", input.User.Username, time.Now().UnixNano())
-	
 	pdk.SetVar(key, entryJSON)
 	return 0
 }
@@ -295,15 +287,7 @@ func generateMockData(username string) {
 	now := time.Now()
 	for i := 0; i < 30; i++ {
 		ts := now.AddDate(0, 0, -i).Format(time.RFC3339)
-		entry := PlayLogEntry{
-			Timestamp: ts,
-			TrackID:   "mock_track_1",
-			TrackName: "Mock Song",
-			Artist:    "Mock Artist",
-			Duration:  180,
-			Genre:     "Mock Genre",
-			Source:    "MockClient",
-		}
+		entry := PlayLogEntry{ Timestamp: ts, TrackID: "mock_1", TrackName: "Mock Song", Artist: "Mock Artist", Duration: 180, Genre: "Mock Genre", Source: "Mock" }
 		data, _ := json.Marshal(entry)
 		key := fmt.Sprintf("logs:%s:%d", username, now.AddDate(0, 0, -i).UnixNano())
 		pdk.SetVar(key, data)
