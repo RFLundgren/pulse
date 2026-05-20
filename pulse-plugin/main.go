@@ -230,26 +230,25 @@ func ndGetLyrics() int32 {
 		return 0
 	}
 
-	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: Lyrics request for Artist: %s, Title: %s", input.Artist, input.Title))
+	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: RECEIVED Lyrics request - Artist: [%s], Title: [%s]", input.Artist, input.Title))
 
 	// The "Lyrics Hack": 
-	// If Artist == PULSE, we handle it as an API request.
 	if strings.ToUpper(input.Artist) == "PULSE" {
+		pdk.Log(pdk.LogInfo, "Pulse: Artist matches PULSE")
 		
-		// Trigger Mock Data Generation
-		if strings.HasPrefix(strings.ToUpper(input.Title), "DEBUG:GENERATE_MOCK_DATA") {
+		if strings.Contains(strings.ToUpper(input.Title), "DEBUG:GENERATE_MOCK_DATA") {
 			pdk.Log(pdk.LogInfo, "Pulse: DEBUG TRIGGER DETECTED")
 			generateMockData("admin")
 			output := LyricsOutput{Lyrics: "{\"status\": \"Mock data generated successfully.\"}", Synced: false}
 			pdk.OutputJSON(output)
+			pdk.Log(pdk.LogInfo, "Pulse: Outputting mock data success JSON")
 			return 0
 		}
 
 		pdk.Log(pdk.LogInfo, "Pulse: SNAPSHOT REQUEST DETECTED")
 		username := "admin"
-		period := input.Title // Magic period like "MONTHLY:2026-05"
+		period := input.Title 
 		
-		// Strip prefixes if present
 		if strings.Contains(period, ":") {
 			parts := strings.Split(period, ":")
 			period = parts[len(parts)-1]
@@ -264,11 +263,13 @@ func ndGetLyrics() int32 {
 			return 0
 		}
 		
+		pdk.Log(pdk.LogInfo, "Pulse: Found snapshot data, outputting...")
 		output := LyricsOutput{Lyrics: string(snapshotData), Synced: false}
 		pdk.OutputJSON(output)
 		return 0
 	}
 
+	pdk.Log(pdk.LogInfo, "Pulse: Artist did not match PULSE")
 	return 0
 }
 
