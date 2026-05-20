@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/extism/go-pdk"
@@ -221,30 +222,45 @@ func generateSnapshot(username string, period string) {
 func ndGetArtistInfo() int32 {
 	var input MetadataInput
 	if err := pdk.InputJSON(&input); err != nil {
+		pdk.Log(pdk.LogError, "Pulse: Failed to parse metadata input")
 		return 0
 	}
 
-	// Trigger Mock Data Generation
-	if input.ID == "PULSE:DEBUG:GENERATE_MOCK_DATA" {
+	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: Metadata request for ID: %s (Type: %s)", input.ID, input.Type))
+
+	// Simplified prefix check
+	if strings.HasPrefix(input.ID, "PULSE:DEBUG:GENERATE_MOCK_DATA") {
+		pdk.Log(pdk.LogInfo, "Pulse: DEBUG TRIGGER DETECTED")
 		generateMockData("admin")
-		output := MetadataOutput{Biography: "{\"status\": \"Mock data generated for the last 30 days.\"}"}
+		output := MetadataOutput{Biography: "{\"status\": \"Mock data generated successfully.\"}"}
 		pdk.OutputJSON(output)
 		return 0
 	}
 
-	if len(input.ID) > 6 && input.ID[:6] == "PULSE:" {
+	if strings.HasPrefix(input.ID, "PULSE:") {
+		pdk.Log(pdk.LogInfo, "Pulse: SNAPSHOT REQUEST DETECTED")
 		username := "admin"
-		snapshotKey := fmt.Sprintf("snapshot:%s:%s", username, input.ID[6:])
+		period := strings.TrimPrefix(input.ID, "PULSE:")
+		// Handle different types (MONTHLY:YYYY-MM -> YYYY-MM)
+		if strings.Contains(period, ":") {
+			parts := strings.Split(period, ":")
+			period = parts[len(parts)-1]
+		}
+
+		snapshotKey := fmt.Sprintf("snapshot:%s:%s", username, period)
 		snapshotData := pdk.GetVar(snapshotKey)
 		if snapshotData == nil {
+			pdk.Log(pdk.LogInfo, "Pulse: No snapshot found for key: "+snapshotKey)
 			output := MetadataOutput{Biography: "{\"error\": \"No data for this period yet.\"}"}
 			pdk.OutputJSON(output)
 			return 0
 		}
+		
 		output := MetadataOutput{Biography: string(snapshotData)}
 		pdk.OutputJSON(output)
 		return 0
 	}
+
 	return 0
 }
 
@@ -284,7 +300,7 @@ func ndScrobble() int32 {
 }
 
 func generateMockData(username string) {
-	pdk.Log(pdk.LogInfo, "Pulse: Generating mock data...")
+	pdk.Log(pdk.LogInfo, "Pulse: Generating mock data logic started...")
 	now := time.Now()
 	for i := 0; i < 30; i++ {
 		ts := now.AddDate(0, 0, -i).Format(time.RFC3339)
@@ -301,6 +317,7 @@ func generateMockData(username string) {
 		key := fmt.Sprintf("logs:%s:%d", username, now.AddDate(0, 0, -i).UnixNano())
 		pdk.SetVar(key, data)
 	}
+	pdk.Log(pdk.LogInfo, "Pulse: Mock data generation finished.")
 }
 
 func main() {}
