@@ -33,6 +33,13 @@
           "type": "boolean",
           "title": "Enable Yearly Snapshots",
           "default": true
+        },
+        "retentionDays": {
+          "type": "integer",
+          "title": "Raw Log Retention (Days)",
+          "description": "How many days to keep raw play logs. 0 = Keep forever.",
+          "default": 90,
+          "minimum": 0
         }
       }
     },
@@ -50,6 +57,10 @@
         {
           "type": "Control",
           "scope": "#/properties/enableYearly"
+        },
+        {
+          "type": "Control",
+          "scope": "#/properties/retentionDays"
         }
       ]
     }

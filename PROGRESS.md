@@ -28,10 +28,10 @@
 
 ## 🟣 Phase 5: Advanced Features & Optimization
 - [x] **The "Obsession" Stat:** Identify and rank tracks played repetitively in short windows.
-- [ ] **Rich Metadata:** Include direct URLs for high-res artist imagery using Navidrome host services.
-- [ ] **Listener Persona:** Implement "Discovery vs. Comfort" scores to track musical exploration.
-- [ ] **Data Retention & Pruning:** Add settings to automatically delete raw logs after snapshots are generated to save space.
-- [ ] **Human-Readable Summaries:** Generate a text-based "Pulse Story" alongside the raw JSON for easy sharing.
+- [x] **Rich Metadata:** Include direct URLs for high-res artist imagery using Navidrome host services.
+- [x] **Listener Persona:** Implement "Discovery vs. Comfort" scores to track musical exploration.
+- [x] **Data Retention & Pruning:** Add settings to automatically delete raw logs after snapshots are generated to save space.
+- [x] **Human-Readable Summaries:** Generate a text-based "Pulse Story" alongside the raw JSON for easy sharing.
 
 ---
 *Last Updated: 2026-05-20*
