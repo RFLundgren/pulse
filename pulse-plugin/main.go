@@ -35,6 +35,7 @@ type ScrobbleInput struct {
 type PlayLogEntry struct {
 	Timestamp string `json:"t"`
 	TrackID   string `json:"tid"`
+	TrackName string `json:"tn,omitempty"` // Added track name for obsession reporting
 	Artist    string `json:"a"`
 	Duration  int    `json:"d"`
 	Genre     string `json:"g"`
@@ -48,6 +49,14 @@ type Snapshot struct {
 	TopArtists []RankedItem      `json:"top_artists"`
 	TopGenres  []RankedItem      `json:"top_genres"`
 	Sources    map[string]int    `json:"sources"`
+	Obsession  *ObsessionStat    `json:"obsession,omitempty"`
+}
+
+type ObsessionStat struct {
+	TrackName string `json:"track_name"`
+	Artist    string `json:"artist"`
+	PlayCount int    `json:"play_count"`
+	Date      string `json:"date"` // The day the obsession happened
 }
 
 type RankedItem struct {
@@ -78,6 +87,9 @@ type aggState struct {
 	ArtistCounts  map[string]int
 	GenreCounts   map[string]int
 	SourceCounts  map[string]int
+	// Daily counts for obsession: [date][trackID]count
+	DailyTrackCounts map[string]map[string]int
+	TrackMetadata    map[string]PlayLogEntry // To look up names later
 }
 
 // rankMap converts a map of counts to a sorted slice of RankedItems
@@ -99,10 +111,8 @@ func rankMap(m map[string]int, limit int) []RankedItem {
 
 func getConfig() PluginConfig {
 	var config PluginConfig
-	// Navidrome provides the configuration via pdk.GetConfig
 	confStr, err := pdk.GetConfig("config")
 	if err != nil {
-		// Defaults if no config is set
 		return PluginConfig{EnableMonthly: true, EnableYearly: true}
 	}
 	json.Unmarshal([]byte(confStr), &config)
@@ -112,14 +122,41 @@ func getConfig() PluginConfig {
 // generateSnapshot iterates through logs for a specific period and aggregates stats
 func generateSnapshot(username string, period string) {
 	state := aggState{
-		ArtistCounts: make(map[string]int),
-		GenreCounts:  make(map[string]int),
-		SourceCounts: make(map[string]int),
+		ArtistCounts:     make(map[string]int),
+		GenreCounts:      make(map[string]int),
+		SourceCounts:     make(map[string]int),
+		DailyTrackCounts: make(map[string]map[string]int),
+		TrackMetadata:    make(map[string]PlayLogEntry),
 	}
 
 	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: Generating snapshot for %s - %s", username, period))
 
-	// [Logic to iterate keys would go here using host.KVStoreList]
+	// [Placeholder for host.KVStoreList loop]
+	// Within the loop, we would do:
+	// dateKey := entry.Timestamp[:10] // YYYY-MM-DD
+	// if _, ok := state.DailyTrackCounts[dateKey]; !ok {
+	//     state.DailyTrackCounts[dateKey] = make(map[string]int)
+	// }
+	// state.DailyTrackCounts[dateKey][entry.TrackID]++
+	// state.TrackMetadata[entry.TrackID] = entry
+
+	// Calculate Obsession
+	var topObsession *ObsessionStat
+	maxPlays := 0
+	for date, tracks := range state.DailyTrackCounts {
+		for trackID, count := range tracks {
+			if count > maxPlays && count > 3 { // Threshold of 3 plays to be an obsession
+				maxPlays = count
+				metadata := state.TrackMetadata[trackID]
+				topObsession = &ObsessionStat{
+					TrackName: metadata.TrackName,
+					Artist:    metadata.Artist,
+					PlayCount: count,
+					Date:      date,
+				}
+			}
+		}
+	}
 
 	snapshot := Snapshot{
 		Period:     period,
@@ -127,6 +164,7 @@ func generateSnapshot(username string, period string) {
 		TopArtists: rankMap(state.ArtistCounts, 5),
 		TopGenres:  rankMap(state.GenreCounts, 5),
 		Sources:    state.SourceCounts,
+		Obsession:  topObsession,
 	}
 
 	snapshotJSON, _ := json.Marshal(snapshot)
@@ -165,20 +203,17 @@ func ndSchedulerRun() int32 {
 	config := getConfig()
 	now := time.Now()
 
-	// Weekly (Every Monday)
 	if config.EnableWeekly && now.Weekday() == time.Monday {
 		_, week := now.ISOWeek()
 		period := fmt.Sprintf("%d-W%02d", now.Year(), week-1)
 		generateSnapshot("admin", period)
 	}
 
-	// Monthly (1st of the Month)
 	if config.EnableMonthly && now.Day() == 1 {
 		lastMonth := now.AddDate(0, -1, 0).Format("2006-01")
 		generateSnapshot("admin", lastMonth)
 	}
 
-	// Yearly (Jan 1st)
 	if config.EnableYearly && now.Month() == time.January && now.Day() == 1 {
 		lastYear := fmt.Sprintf("%d", now.Year()-1)
 		generateSnapshot("admin", lastYear)
@@ -198,6 +233,7 @@ func ndScrobble() int32 {
 	entry := PlayLogEntry{
 		Timestamp: input.Timestamp,
 		TrackID:   input.Track.ID,
+		TrackName: input.Track.Title, // Capturing title for reports
 		Artist:    input.Track.Artist,
 		Duration:  input.Track.Duration,
 		Genre:     input.Track.Genre,
