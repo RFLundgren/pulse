@@ -1,0 +1,18 @@
+{
+  "name": "Pulse",
+  "description": "Monthly and Yearly listening wrap-ups for Navidrome.",
+  "version": "0.1.0",
+  "author": "Gemini CLI",
+  "capabilities": [
+    "scrobbler",
+    "metadata_agent"
+  ],
+  "permissions": {
+    "kvstore": {
+      "reason": "Required to store play logs and generated snapshots."
+    },
+    "users": {
+      "reason": "Required to associate scrobble events with users."
+    }
+  }
+}
