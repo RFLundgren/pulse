@@ -75,14 +75,18 @@ type RankedItem struct {
 	ImageURL string `json:"image_url,omitempty"`
 }
 
-// Metadata Agent Input
-type MetadataInput struct {
-	ID   string `json:"id"`
-	Type string `json:"type"`
+// Lyrics Provider Input
+type LyricsInput struct {
+	Title    string `json:"title"`
+	Artist   string `json:"artist"`
+	Album    string `json:"album"`
+	Path     string `json:"path"`
+	Duration int    `json:"duration"`
 }
 
-type MetadataOutput struct {
-	Biography string `json:"biography,omitempty"`
+type LyricsOutput struct {
+	Lyrics string `json:"lyrics"`
+	Synced bool   `json:"synced"`
 }
 
 // Plugin Configuration
@@ -218,30 +222,34 @@ func generateSnapshot(username string, period string) {
 	pdk.SetVar(snapshotKey, snapshotJSON)
 }
 
-//go:wasmexport nd_metadata_get_artist_info
-func ndGetArtistInfo() int32 {
-	var input MetadataInput
+//go:wasmexport nd_get_lyrics
+func ndGetLyrics() int32 {
+	var input LyricsInput
 	if err := pdk.InputJSON(&input); err != nil {
-		pdk.Log(pdk.LogError, "Pulse: Failed to parse metadata input")
+		pdk.Log(pdk.LogError, "Pulse: Failed to parse lyrics input")
 		return 0
 	}
 
-	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: Metadata request for ID: %s (Type: %s)", input.ID, input.Type))
+	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: Lyrics request for Artist: %s, Title: %s", input.Artist, input.Title))
 
-	// Simplified prefix check
-	if strings.HasPrefix(input.ID, "PULSE:DEBUG:GENERATE_MOCK_DATA") {
-		pdk.Log(pdk.LogInfo, "Pulse: DEBUG TRIGGER DETECTED")
-		generateMockData("admin")
-		output := MetadataOutput{Biography: "{\"status\": \"Mock data generated successfully.\"}"}
-		pdk.OutputJSON(output)
-		return 0
-	}
+	// The "Lyrics Hack": 
+	// If Artist == PULSE, we handle it as an API request.
+	if strings.ToUpper(input.Artist) == "PULSE" {
+		
+		// Trigger Mock Data Generation
+		if strings.HasPrefix(strings.ToUpper(input.Title), "DEBUG:GENERATE_MOCK_DATA") {
+			pdk.Log(pdk.LogInfo, "Pulse: DEBUG TRIGGER DETECTED")
+			generateMockData("admin")
+			output := LyricsOutput{Lyrics: "{\"status\": \"Mock data generated successfully.\"}", Synced: false}
+			pdk.OutputJSON(output)
+			return 0
+		}
 
-	if strings.HasPrefix(input.ID, "PULSE:") {
 		pdk.Log(pdk.LogInfo, "Pulse: SNAPSHOT REQUEST DETECTED")
 		username := "admin"
-		period := strings.TrimPrefix(input.ID, "PULSE:")
-		// Handle different types (MONTHLY:YYYY-MM -> YYYY-MM)
+		period := input.Title // Magic period like "MONTHLY:2026-05"
+		
+		// Strip prefixes if present
 		if strings.Contains(period, ":") {
 			parts := strings.Split(period, ":")
 			period = parts[len(parts)-1]
@@ -251,12 +259,12 @@ func ndGetArtistInfo() int32 {
 		snapshotData := pdk.GetVar(snapshotKey)
 		if snapshotData == nil {
 			pdk.Log(pdk.LogInfo, "Pulse: No snapshot found for key: "+snapshotKey)
-			output := MetadataOutput{Biography: "{\"error\": \"No data for this period yet.\"}"}
+			output := LyricsOutput{Lyrics: "{\"error\": \"No data for this period yet.\"}", Synced: false}
 			pdk.OutputJSON(output)
 			return 0
 		}
 		
-		output := MetadataOutput{Biography: string(snapshotData)}
+		output := LyricsOutput{Lyrics: string(snapshotData), Synced: false}
 		pdk.OutputJSON(output)
 		return 0
 	}
