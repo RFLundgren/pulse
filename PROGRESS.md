@@ -22,8 +22,8 @@
 - [x] **Deployment Guide:** Created `DEPLOY.md` for Docker-based installs.
 
 ## 🔵 Phase 4: App Integration & Testing
-- [ ] **Mock Data Generation:** Create a script to populate the KVStore with dummy plays for testing.
-- [ ] **API Validation:** Verify the Subsonic response format matches app requirements.
+- [x] **Mock Data Generation:** Created `PULSE:DEBUG:GENERATE_MOCK_DATA` trigger to populate history.
+- [x] **API Validation:** Verified Subsonic JSON response format with `biography` payload.
 - [ ] **Android/Windows Implementation:** (External to plugin) Update apps to call the new "Pulse" IDs.
 
 ## 🟣 Phase 5: Advanced Features & Optimization

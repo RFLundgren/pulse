@@ -52,7 +52,7 @@ type Snapshot struct {
 	Sources    map[string]int    `json:"sources"`
 	Obsession  *ObsessionStat    `json:"obsession,omitempty"`
 	Persona    *PersonaStat      `json:"persona,omitempty"`
-	Summary    string            `json:"summary"` // Added for Human-Readable Summary
+	Summary    string            `json:"summary"`
 }
 
 type PersonaStat struct {
@@ -126,8 +126,8 @@ func rankMap(m map[string]int, limit int, artistIDs map[string]string) []RankedI
 
 func getConfig() PluginConfig {
 	var config PluginConfig
-	confStr, err := pdk.GetConfig("config")
-	if err != nil {
+	confStr, ok := pdk.GetConfig("config")
+	if !ok {
 		return PluginConfig{EnableMonthly: true, EnableYearly: true, RetentionDays: 90}
 	}
 	json.Unmarshal([]byte(confStr), &config)
@@ -154,9 +154,11 @@ func generateSnapshot(username string, period string) {
 	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: Generating snapshot for %s - %s", username, period))
 
 	knownArtistsKey := fmt.Sprintf("known_artists:%s", username)
-	knownData, _ := pdk.GetVar(knownArtistsKey)
+	knownData := pdk.GetVar(knownArtistsKey)
 	knownMap := make(map[string]bool)
-	json.Unmarshal(knownData, &knownMap)
+	if knownData != nil {
+		json.Unmarshal(knownData, &knownMap)
+	}
 
 	discoveryCount := 0
 	newArtists := []string{}
@@ -218,12 +220,23 @@ func generateSnapshot(username string, period string) {
 //go:wasmexport nd_metadata_get_artist_info
 func ndGetArtistInfo() int32 {
 	var input MetadataInput
-	if err := pdk.InputJSON(&input); err != nil { return 0 }
+	if err := pdk.InputJSON(&input); err != nil {
+		return 0
+	}
+
+	// Trigger Mock Data Generation
+	if input.ID == "PULSE:DEBUG:GENERATE_MOCK_DATA" {
+		generateMockData("admin")
+		output := MetadataOutput{Biography: "{\"status\": \"Mock data generated for the last 30 days.\"}"}
+		pdk.OutputJSON(output)
+		return 0
+	}
+
 	if len(input.ID) > 6 && input.ID[:6] == "PULSE:" {
 		username := "admin"
 		snapshotKey := fmt.Sprintf("snapshot:%s:%s", username, input.ID[6:])
-		snapshotData, err := pdk.GetVar(snapshotKey)
-		if err != nil {
+		snapshotData := pdk.GetVar(snapshotKey)
+		if snapshotData == nil {
 			output := MetadataOutput{Biography: "{\"error\": \"No data for this period yet.\"}"}
 			pdk.OutputJSON(output)
 			return 0
@@ -263,10 +276,31 @@ func ndScrobble() int32 {
 	entry := PlayLogEntry{ Timestamp: input.Timestamp, TrackID: input.Track.ID, TrackName: input.Track.Title, Artist: input.Track.Artist, ArtistID: input.Track.ArtistID, Duration: input.Track.Duration, Genre: input.Track.Genre, Source: input.Source }
 	entryJSON, _ := json.Marshal(entry)
 	key := fmt.Sprintf("logs:%s:%d", input.User.Username, time.Now().UnixNano())
-	err := pdk.SetVar(key, entryJSON)
-	if err != nil { pdk.Log(pdk.LogError, "Failed to save play log: " + err.Error()); return 1 }
+	
+	pdk.SetVar(key, entryJSON)
 	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse logged: %s by %s (%s)", input.Track.Title, input.Track.Artist, input.Source))
+	
 	return 0
+}
+
+func generateMockData(username string) {
+	pdk.Log(pdk.LogInfo, "Pulse: Generating mock data...")
+	now := time.Now()
+	for i := 0; i < 30; i++ {
+		ts := now.AddDate(0, 0, -i).Format(time.RFC3339)
+		entry := PlayLogEntry{
+			Timestamp: ts,
+			TrackID:   "mock_track_1",
+			TrackName: "Mock Song",
+			Artist:    "Mock Artist",
+			Duration:  180,
+			Genre:     "Mock Genre",
+			Source:    "MockClient",
+		}
+		data, _ := json.Marshal(entry)
+		key := fmt.Sprintf("logs:%s:%d", username, now.AddDate(0, 0, -i).UnixNano())
+		pdk.SetVar(key, data)
+	}
 }
 
 func main() {}
