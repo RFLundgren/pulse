@@ -4,78 +4,103 @@
   "id": "pulse",
   "description": "Monthly and Yearly listening wrap-ups for Navidrome.",
   "version": "0.1.0",
-  "author": "Gemini CLI",
-  "capabilities": [
-    "scrobbler",
-    "metadata_agent",
-    "lifecycle"
-  ],
-  "permissions": {
-    "kvstore": {
-      "reason": "Required to store play logs and generated snapshots."
-    },
-    "users": {
-      "reason": "Required to associate scrobble events with users."
-    }
-  },
+  "author": "Richard Lundgren",
   "config": {
     "schema": {
       "type": "object",
       "properties": {
-        "enableWeekly": {
+        "username": {
+          "type": "string",
+          "title": "Navidrome Username",
+          "description": "Your Navidrome username. Scrobbles will be attributed to this user."
+        },
+        "show_weekly": {
           "type": "boolean",
-          "title": "Enable Weekly Snapshots",
+          "title": "Weekly Snapshots",
+          "description": "Include a snapshot for each of the last 12 weeks.",
           "default": false
         },
-        "enableMonthly": {
+        "show_monthly": {
           "type": "boolean",
-          "title": "Enable Monthly Snapshots",
+          "title": "Monthly Snapshots",
+          "description": "Include a snapshot for each of the last 6 months.",
           "default": true
         },
-        "enableYearly": {
+        "show_yearly": {
           "type": "boolean",
-          "title": "Enable Yearly Snapshots",
+          "title": "Yearly Snapshots",
+          "description": "Include a snapshot for each of the last 3 years.",
           "default": true
         },
-        "retentionDays": {
-          "type": "integer",
-          "title": "Raw Log Retention (Days)",
-          "description": "How many days to keep raw play logs. 0 = Keep forever.",
-          "default": 90,
-          "minimum": 0
-        },
-        "seedMockData": {
+        "demo_data": {
           "type": "boolean",
-          "title": "Seed Mock Data on Start",
-          "description": "Auto-generate 30 days of mock play data on first load (for testing).",
+          "title": "Write Demo Data",
+          "description": "Write fake listening stats to the playlist so you can preview the app display. Turn off to restore real data.",
+          "default": false
+        },
+        "clear_logs": {
+          "type": "boolean",
+          "title": "Clear Play History",
+          "description": "Delete all stored play logs on the next scheduler run. Turn off again after clearing.",
           "default": false
         }
       }
     },
-    "uischema": {
+    "uiSchema": {
       "type": "VerticalLayout",
       "elements": [
         {
           "type": "Control",
-          "scope": "#/properties/enableWeekly"
+          "scope": "#/properties/username"
         },
         {
-          "type": "Control",
-          "scope": "#/properties/enableMonthly"
+          "type": "HorizontalLayout",
+          "elements": [
+            {
+              "type": "Control",
+              "scope": "#/properties/show_weekly"
+            },
+            {
+              "type": "Control",
+              "scope": "#/properties/show_monthly"
+            },
+            {
+              "type": "Control",
+              "scope": "#/properties/show_yearly"
+            }
+          ]
         },
         {
-          "type": "Control",
-          "scope": "#/properties/enableYearly"
-        },
-        {
-          "type": "Control",
-          "scope": "#/properties/retentionDays"
-        },
-        {
-          "type": "Control",
-          "scope": "#/properties/seedMockData"
+          "type": "HorizontalLayout",
+          "elements": [
+            {
+              "type": "Control",
+              "scope": "#/properties/demo_data"
+            },
+            {
+              "type": "Control",
+              "scope": "#/properties/clear_logs"
+            }
+          ]
         }
       ]
+    }
+  },
+  "permissions": {
+    "kvstore": {
+      "reason": "Store play logs and generated snapshots."
+    },
+    "users": {
+      "reason": "Associate scrobble events with users."
+    },
+    "subsonicapi": {
+      "reason": "Create and update the Pulse-Data playlist."
+    },
+    "scheduler": {
+      "reason": "Periodically generate and publish listening snapshots."
+    },
+    "config": {
+      "reason": "Read configured username and snapshot period counts."
     }
   }
 }
