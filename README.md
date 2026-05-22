@@ -229,7 +229,7 @@ Artist artwork requires either a Last.fm API key configured in Navidrome (for ex
 Genres are read from your Navidrome track metadata. If your library has no genre tags, no genres will appear. Genre data is fetched and cached progressively — it may take a few scheduler runs to cover all tracks in your history.
 
 **Mood breakdown not appearing**
-Mood breakdown requires playlists named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (case-insensitive) to exist in your Navidrome library with tracks in them. The easiest way to get these is to install the Navidrome Mood plugin, which creates and maintains them automatically. You can also create them manually. Once the playlists exist, wait up to 5 minutes for the next scheduler run.
+Mood breakdown requires playlists named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (case-insensitive) to exist in your Navidrome library with tracks in them. The easiest way to get these is to install the [Navidrome Mood plugin](https://github.com/RFLundgren/navidrome-mood-plugin), which creates and maintains them automatically. You can also create them manually. Once the playlists exist, wait up to 5 minutes for the next scheduler run.
 
 **Pulse-Data playlist is visible in my library**
 This is expected — Pulse creates a regular playlist to store its data and it will appear in your library alongside your other playlists. Do not delete it; Pulse will recreate it on the next scheduler run.
