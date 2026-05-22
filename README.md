@@ -100,7 +100,7 @@ On each scheduler run Pulse calls `getSong` for any track it hasn't seen before 
 
 Pulse looks for playlists in your Navidrome library named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (exact name, case-insensitive). It reads the track IDs from each matching playlist and cross-references them with your play history to compute a mood play count per period.
 
-The easiest way to get these playlists is to install the **[Navidrome Mood plugin](https://github.com/navidrome/navidrome-plugins)**, which automatically creates and maintains them based on your library's audio features. Alternatively you can create the playlists manually and curate them yourself. Either way, once the playlists exist and contain tracks, Pulse will pick them up on the next scheduler run with no additional configuration.
+The easiest way to get these playlists is to install the **[Navidrome Mood plugin](https://github.com/RFLundgren/navidrome-mood-plugin)**, which automatically creates and maintains them based on your library's audio features. Alternatively you can create the playlists manually and curate them yourself. Either way, once the playlists exist and contain tracks, Pulse will pick them up on the next scheduler run with no additional configuration.
 
 ### Artist artwork
 
