@@ -63,9 +63,10 @@ type Snapshot struct {
 	TimeOfDay       string        `json:"time_of_day,omitempty"`
 	ListeningStreak int           `json:"listening_streak,omitempty"`
 	Summary         string        `json:"summary"`
-	TopArtists      []RankedItem  `json:"top_artists"`
-	TopTracks       []RankedTrack `json:"top_tracks,omitempty"`
-	TopAlbums       []RankedItem  `json:"top_albums,omitempty"`
+	TopArtists      []RankedItem   `json:"top_artists"`
+	TopTracks       []RankedTrack  `json:"top_tracks,omitempty"`
+	TopAlbums       []RankedItem   `json:"top_albums,omitempty"`
+	TopGenres       []RankedItem   `json:"top_genres,omitempty"`
 	Obsession       *ObsessionStat `json:"obsession,omitempty"`
 }
 
@@ -186,13 +187,14 @@ func listeningStreak(entries []PlayLogEntry) int {
 	return maxStreak
 }
 
-func generateSnapshot(entries []PlayLogEntry, periodKey string) Snapshot {
+func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[string]string) Snapshot {
 	if len(entries) == 0 {
 		return Snapshot{Period: periodKey, Summary: "No listening data for this period."}
 	}
 
 	artistCount := map[string]int{}
 	albumCount := map[string]int{}
+	genreCount := map[string]int{}
 	type tk struct{ name, artist string }
 	trackCount := map[tk]int{}
 	totalSecs := float64(0)
@@ -209,6 +211,9 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string) Snapshot {
 		}
 		if e.Album != "" {
 			albumCount[e.Album]++
+		}
+		if genre := trackGenres[e.TrackID]; genre != "" {
+			genreCount[genre]++
 		}
 		totalSecs += float64(e.Duration)
 
@@ -313,9 +318,10 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string) Snapshot {
 		PeakDay:         peakDay,
 		TimeOfDay:       timeOfDay,
 		ListeningStreak: listeningStreak(entries),
-		TopArtists:      topNItems(artistCount, 5),
-		TopTracks:       topTracks,
-		TopAlbums:       topNItems(albumCount, 5),
+		TopArtists: topNItems(artistCount, 5),
+		TopTracks:  topTracks,
+		TopAlbums:  topNItems(albumCount, 5),
+		TopGenres:  topNItems(genreCount, 5),
 	}
 
 	summary := fmt.Sprintf("You listened to %d minutes of music.", snap.TotalMins)
@@ -423,6 +429,30 @@ func enrichArtistImages(payload *PulsePayload, artistIDs map[string]string, admi
 	enrich(payload.Yearly)
 }
 
+func fetchTrackGenre(trackID, adminUser string) string {
+	cacheKey := "pulse:genre:" + trackID
+	if cached, ok := kvGet(cacheKey); ok {
+		return string(cached)
+	}
+	body, err := subsonicCall("getSong.view?id="+url.QueryEscape(trackID), adminUser)
+	if err != nil {
+		return ""
+	}
+	var resp struct {
+		SR struct {
+			Song struct {
+				Genre string `json:"genre"`
+			} `json:"song"`
+		} `json:"subsonic-response"`
+	}
+	genre := ""
+	if json.Unmarshal([]byte(body), &resp) == nil {
+		genre = strings.TrimSpace(resp.SR.Song.Genre)
+	}
+	kvSet(cacheKey, []byte(genre))
+	return genre
+}
+
 func findOrCreatePulsePlaylist(adminUser string) (string, error) {
 	if cached, ok := kvGet(playlistIDCacheKey); ok && len(cached) > 0 {
 		return string(cached), nil
@@ -489,6 +519,14 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 		{"Teardrop", "Massive Attack"},
 	}
 
+	demoGenres := []RankedItem{
+		{Name: "Alternative Rock", Count: 18},
+		{Name: "Trip Hop", Count: 14},
+		{Name: "Electronic", Count: 11},
+		{Name: "Indie Rock", Count: 8},
+		{Name: "Dream Pop", Count: 6},
+	}
+
 	demoTracks := []RankedTrack{
 		{TrackName: "Sour Times", Artist: "Portishead", Count: 6},
 		{TrackName: "Exit Music (For a Film)", Artist: "Radiohead", Count: 5},
@@ -543,10 +581,11 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 			TimeOfDay:       timeOfDays[seed%len(timeOfDays)],
 			ListeningStreak: 3 + seed%5,
 			Summary:         summary,
-			TopArtists:      top,
-			TopTracks:       tracks,
-			TopAlbums:       albums,
-			Obsession:       &ObsessionStat{TrackName: obs.track, Artist: obs.artist, PlayCount: obsCount},
+			TopArtists: top,
+			TopTracks:  tracks,
+			TopAlbums:  albums,
+			TopGenres:  demoGenres,
+			Obsession:  &ObsessionStat{TrackName: obs.track, Artist: obs.artist, PlayCount: obsCount},
 		}
 	}
 
@@ -657,17 +696,36 @@ func runUpdate() {
 		payload.Yearly = map[string]Snapshot{}
 	}
 
-	// Build artist name → ID map from all logs (for image enrichment).
+	// Phase 1: load all entries and build lookup maps.
+	allEntries := map[string][]PlayLogEntry{}
 	artistIDs := map[string]string{}
+	uniqueTrackIDs := map[string]bool{}
 
 	for username := range usernames {
 		entries := loadPlayLogs(username, nowT.AddDate(-lookbackYears, 0, 0))
+		allEntries[username] = entries
 		for _, e := range entries {
 			if e.ArtistID != "" && e.Artist != "" {
 				artistIDs[e.Artist] = e.ArtistID
 			}
+			if e.TrackID != "" {
+				uniqueTrackIDs[e.TrackID] = true
+			}
 		}
+	}
 
+	// Phase 2: fetch genres for all unique tracks (cached in KV after first run).
+	trackGenres := map[string]string{}
+	for id := range uniqueTrackIDs {
+		if genre := fetchTrackGenre(id, adminUser); genre != "" {
+			trackGenres[id] = genre
+		}
+	}
+	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: genre data for %d/%d unique tracks", len(trackGenres), len(uniqueTrackIDs)))
+
+	// Phase 3: generate snapshots.
+	for username, entries := range allEntries {
+		_ = username
 		for i := 0; i < weeklyCount; i++ {
 			ws := weekStart(nowT.AddDate(0, 0, -i*7))
 			we := ws.AddDate(0, 0, 7)
@@ -675,7 +733,7 @@ func runUpdate() {
 			key := fmt.Sprintf("%d-W%02d", year, week)
 			pe := filterByPeriod(entries, ws, we)
 			if len(pe) > 0 {
-				payload.Weekly[key] = generateSnapshot(pe, key)
+				payload.Weekly[key] = generateSnapshot(pe, key, trackGenres)
 			}
 		}
 
@@ -686,7 +744,7 @@ func runUpdate() {
 			key := start.Format("2006-01")
 			pe := filterByPeriod(entries, start, end)
 			if len(pe) > 0 {
-				payload.Monthly[key] = generateSnapshot(pe, key)
+				payload.Monthly[key] = generateSnapshot(pe, key, trackGenres)
 			}
 		}
 
@@ -697,11 +755,12 @@ func runUpdate() {
 			key := start.Format("2006")
 			pe := filterByPeriod(entries, start, end)
 			if len(pe) > 0 {
-				payload.Yearly[key] = generateSnapshot(pe, key)
+				payload.Yearly[key] = generateSnapshot(pe, key, trackGenres)
 			}
 		}
 	}
 
+	// Phase 4: enrich top artist artwork.
 	enrichArtistImages(&payload, artistIDs, adminUser)
 
 	jsonBytes, err := json.Marshal(payload)
