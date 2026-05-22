@@ -67,6 +67,7 @@ type Snapshot struct {
 	TopTracks       []RankedTrack  `json:"top_tracks,omitempty"`
 	TopAlbums       []RankedItem   `json:"top_albums,omitempty"`
 	TopGenres       []RankedItem   `json:"top_genres,omitempty"`
+	MoodBreakdown   []RankedItem   `json:"mood_breakdown,omitempty"`
 	Obsession       *ObsessionStat `json:"obsession,omitempty"`
 }
 
@@ -187,7 +188,7 @@ func listeningStreak(entries []PlayLogEntry) int {
 	return maxStreak
 }
 
-func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[string]string) Snapshot {
+func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[string]string, moodTrackSets map[string]map[string]bool) Snapshot {
 	if len(entries) == 0 {
 		return Snapshot{Period: periodKey, Summary: "No listening data for this period."}
 	}
@@ -195,6 +196,7 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 	artistCount := map[string]int{}
 	albumCount := map[string]int{}
 	genreCount := map[string]int{}
+	moodCount := map[string]int{}
 	type tk struct{ name, artist string }
 	trackCount := map[tk]int{}
 	totalSecs := float64(0)
@@ -214,6 +216,11 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		}
 		if genre := trackGenres[e.TrackID]; genre != "" {
 			genreCount[genre]++
+		}
+		for mood, trackSet := range moodTrackSets {
+			if trackSet[e.TrackID] {
+				moodCount[mood]++
+			}
 		}
 		totalSecs += float64(e.Duration)
 
@@ -318,10 +325,11 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		PeakDay:         peakDay,
 		TimeOfDay:       timeOfDay,
 		ListeningStreak: listeningStreak(entries),
-		TopArtists: topNItems(artistCount, 5),
-		TopTracks:  topTracks,
-		TopAlbums:  topNItems(albumCount, 5),
-		TopGenres:  topNItems(genreCount, 5),
+		TopArtists:    topNItems(artistCount, 5),
+		TopTracks:     topTracks,
+		TopAlbums:     topNItems(albumCount, 5),
+		TopGenres:     topNItems(genreCount, 5),
+		MoodBreakdown: topNItems(moodCount, 9),
 	}
 
 	summary := fmt.Sprintf("You listened to %d minutes of music.", snap.TotalMins)
@@ -453,6 +461,70 @@ func fetchTrackGenre(trackID, adminUser string) string {
 	return genre
 }
 
+// moodPlaylistNames are the exact playlist names (case-insensitive) Pulse looks for.
+var moodPlaylistNames = []string{
+	"Happy", "Chill", "Energetic", "Melancholy",
+	"Party", "Aggressive", "Study", "Workout", "Sleep",
+}
+
+func fetchPlaylistTrackIDs(playlistID, adminUser string) map[string]bool {
+	body, err := subsonicCall("getPlaylist.view?id="+url.QueryEscape(playlistID), adminUser)
+	if err != nil {
+		return nil
+	}
+	var resp struct {
+		SR struct {
+			Playlist struct {
+				Entry []struct {
+					ID string `json:"id"`
+				} `json:"entry"`
+			} `json:"playlist"`
+		} `json:"subsonic-response"`
+	}
+	if json.Unmarshal([]byte(body), &resp) != nil {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, e := range resp.SR.Playlist.Entry {
+		if e.ID != "" {
+			set[e.ID] = true
+		}
+	}
+	return set
+}
+
+func fetchMoodTrackSets(adminUser string) map[string]map[string]bool {
+	body, err := subsonicCall("getPlaylists.view", adminUser)
+	if err != nil {
+		return nil
+	}
+	var resp struct {
+		SR struct {
+			Playlists struct {
+				Playlist []struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				} `json:"playlist"`
+			} `json:"playlists"`
+		} `json:"subsonic-response"`
+	}
+	if json.Unmarshal([]byte(body), &resp) != nil {
+		return nil
+	}
+	result := map[string]map[string]bool{}
+	for _, pl := range resp.SR.Playlists.Playlist {
+		for _, mood := range moodPlaylistNames {
+			if strings.EqualFold(pl.Name, mood) {
+				if ids := fetchPlaylistTrackIDs(pl.ID, adminUser); len(ids) > 0 {
+					result[mood] = ids
+				}
+				break
+			}
+		}
+	}
+	return result
+}
+
 func findOrCreatePulsePlaylist(adminUser string) (string, error) {
 	if cached, ok := kvGet(playlistIDCacheKey); ok && len(cached) > 0 {
 		return string(cached), nil
@@ -527,6 +599,13 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 		{Name: "Dream Pop", Count: 6},
 	}
 
+	demoMoods := []RankedItem{
+		{Name: "Chill", Count: 24},
+		{Name: "Melancholy", Count: 19},
+		{Name: "Energetic", Count: 12},
+		{Name: "Happy", Count: 8},
+	}
+
 	demoTracks := []RankedTrack{
 		{TrackName: "Sour Times", Artist: "Portishead", Count: 6},
 		{TrackName: "Exit Music (For a Film)", Artist: "Radiohead", Count: 5},
@@ -581,11 +660,12 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 			TimeOfDay:       timeOfDays[seed%len(timeOfDays)],
 			ListeningStreak: 3 + seed%5,
 			Summary:         summary,
-			TopArtists: top,
-			TopTracks:  tracks,
-			TopAlbums:  albums,
-			TopGenres:  demoGenres,
-			Obsession:  &ObsessionStat{TrackName: obs.track, Artist: obs.artist, PlayCount: obsCount},
+			TopArtists:    top,
+			TopTracks:     tracks,
+			TopAlbums:     albums,
+			TopGenres:     demoGenres,
+			MoodBreakdown: demoMoods,
+			Obsession:     &ObsessionStat{TrackName: obs.track, Artist: obs.artist, PlayCount: obsCount},
 		}
 	}
 
@@ -723,6 +803,10 @@ func runUpdate() {
 	}
 	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: genre data for %d/%d unique tracks", len(trackGenres), len(uniqueTrackIDs)))
 
+	// Phase 2.5: fetch mood playlist track sets (fetched fresh each run; playlists can change).
+	moodTrackSets := fetchMoodTrackSets(adminUser)
+	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: mood playlists found: %d", len(moodTrackSets)))
+
 	// Phase 3: generate snapshots.
 	for username, entries := range allEntries {
 		_ = username
@@ -733,7 +817,7 @@ func runUpdate() {
 			key := fmt.Sprintf("%d-W%02d", year, week)
 			pe := filterByPeriod(entries, ws, we)
 			if len(pe) > 0 {
-				payload.Weekly[key] = generateSnapshot(pe, key, trackGenres)
+				payload.Weekly[key] = generateSnapshot(pe, key, trackGenres, moodTrackSets)
 			}
 		}
 
@@ -744,7 +828,7 @@ func runUpdate() {
 			key := start.Format("2006-01")
 			pe := filterByPeriod(entries, start, end)
 			if len(pe) > 0 {
-				payload.Monthly[key] = generateSnapshot(pe, key, trackGenres)
+				payload.Monthly[key] = generateSnapshot(pe, key, trackGenres, moodTrackSets)
 			}
 		}
 
@@ -755,7 +839,7 @@ func runUpdate() {
 			key := start.Format("2006")
 			pe := filterByPeriod(entries, start, end)
 			if len(pe) > 0 {
-				payload.Yearly[key] = generateSnapshot(pe, key, trackGenres)
+				payload.Yearly[key] = generateSnapshot(pe, key, trackGenres, moodTrackSets)
 			}
 		}
 	}
