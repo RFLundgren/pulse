@@ -59,6 +59,7 @@ Click the settings icon next to Pulse and configure:
 | Setting | Description | Default |
 |---|---|---|
 | **Navidrome Username** | Your Navidrome username. Scrobbles are attributed to this user if automatic detection fails. | — |
+| **UTC Offset (hours)** | Your local UTC offset so peak day and time-of-day reflect your timezone. Examples: `10` for UTC+10, `-5` for UTC-5, `5.5` for UTC+5:30. Leave blank for UTC. | — |
 | **Weekly Snapshots** | Include a snapshot for each of the last 12 weeks | Off |
 | **Monthly Snapshots** | Include a snapshot for each of the last 6 months | On |
 | **Yearly Snapshots** | Include a snapshot for each of the last 3 years | On |

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -158,13 +159,13 @@ func daysInPeriod(periodKey string) int {
 	return 30
 }
 
-func listeningStreak(entries []PlayLogEntry) int {
+func listeningStreak(entries []PlayLogEntry, loc *time.Location) int {
 	if len(entries) == 0 {
 		return 0
 	}
 	daySet := map[string]bool{}
 	for _, e := range entries {
-		daySet[time.Unix(e.UnixTS, 0).UTC().Format("2006-01-02")] = true
+		daySet[time.Unix(e.UnixTS, 0).In(loc).Format("2006-01-02")] = true
 	}
 	var days []string
 	for d := range daySet {
@@ -188,7 +189,19 @@ func listeningStreak(entries []PlayLogEntry) int {
 	return maxStreak
 }
 
-func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[string]string, moodTrackSets map[string]map[string]bool) Snapshot {
+func localLocation() *time.Location {
+	v, ok := pdk.GetConfig("utc_offset_hours")
+	if !ok || strings.TrimSpace(v) == "" {
+		return time.UTC
+	}
+	hours, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil {
+		return time.UTC
+	}
+	return time.FixedZone("Local", int(hours*3600))
+}
+
+func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[string]string, moodTrackSets map[string]map[string]bool, loc *time.Location) Snapshot {
 	if len(entries) == 0 {
 		return Snapshot{Period: periodKey, Summary: "No listening data for this period."}
 	}
@@ -224,7 +237,7 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		}
 		totalSecs += float64(e.Duration)
 
-		t := time.Unix(e.UnixTS, 0).UTC()
+		t := time.Unix(e.UnixTS, 0).In(loc)
 		dayOfWeekCount[t.Weekday()]++
 		h := t.Hour()
 		switch {
@@ -324,7 +337,7 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		DailyAvgMins:    dailyAvg,
 		PeakDay:         peakDay,
 		TimeOfDay:       timeOfDay,
-		ListeningStreak: listeningStreak(entries),
+		ListeningStreak: listeningStreak(entries, loc),
 		TopArtists:    topNItems(artistCount, 5),
 		TopTracks:     topTracks,
 		TopAlbums:     topNItems(albumCount, 5),
@@ -808,6 +821,7 @@ func runUpdate() {
 	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: mood playlists found: %d", len(moodTrackSets)))
 
 	// Phase 3: generate snapshots.
+	loc := localLocation()
 	for username, entries := range allEntries {
 		_ = username
 		for i := 0; i < weeklyCount; i++ {
@@ -817,7 +831,7 @@ func runUpdate() {
 			key := fmt.Sprintf("%d-W%02d", year, week)
 			pe := filterByPeriod(entries, ws, we)
 			if len(pe) > 0 {
-				payload.Weekly[key] = generateSnapshot(pe, key, trackGenres, moodTrackSets)
+				payload.Weekly[key] = generateSnapshot(pe, key, trackGenres, moodTrackSets, loc)
 			}
 		}
 
@@ -828,7 +842,7 @@ func runUpdate() {
 			key := start.Format("2006-01")
 			pe := filterByPeriod(entries, start, end)
 			if len(pe) > 0 {
-				payload.Monthly[key] = generateSnapshot(pe, key, trackGenres, moodTrackSets)
+				payload.Monthly[key] = generateSnapshot(pe, key, trackGenres, moodTrackSets, loc)
 			}
 		}
 
@@ -839,7 +853,7 @@ func runUpdate() {
 			key := start.Format("2006")
 			pe := filterByPeriod(entries, start, end)
 			if len(pe) > 0 {
-				payload.Yearly[key] = generateSnapshot(pe, key, trackGenres, moodTrackSets)
+				payload.Yearly[key] = generateSnapshot(pe, key, trackGenres, moodTrackSets, loc)
 			}
 		}
 	}

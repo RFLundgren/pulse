@@ -14,6 +14,11 @@
           "title": "Navidrome Username",
           "description": "Your Navidrome username. Scrobbles will be attributed to this user."
         },
+        "utc_offset_hours": {
+          "type": "string",
+          "title": "UTC Offset (hours)",
+          "description": "Your local UTC offset so peak day and time-of-day are shown in your timezone. Examples: 10 for UTC+10, -5 for UTC-5, 5.5 for UTC+5:30. Leave blank for UTC."
+        },
         "show_weekly": {
           "type": "boolean",
           "title": "Weekly Snapshots",
@@ -50,8 +55,17 @@
       "type": "VerticalLayout",
       "elements": [
         {
-          "type": "Control",
-          "scope": "#/properties/username"
+          "type": "HorizontalLayout",
+          "elements": [
+            {
+              "type": "Control",
+              "scope": "#/properties/username"
+            },
+            {
+              "type": "Control",
+              "scope": "#/properties/utc_offset_hours"
+            }
+          ]
         },
         {
           "type": "HorizontalLayout",
