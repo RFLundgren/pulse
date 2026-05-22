@@ -1,6 +1,6 @@
 # Pulse for Navidrome
 
-Pulse is a Navidrome plugin that records your listening history and generates rich, Spotify Wrapped-style recaps for the week, month, and year. It tracks top artists, tracks, albums, and genres, listening streaks, peak listening days, time-of-day patterns, your track obsession, and artist artwork — all built from your real scrobble data with no external services required.
+Pulse is a Navidrome plugin that records your listening history and generates rich, Spotify Wrapped-style recaps for the week, month, and year. It tracks top artists, tracks, albums, genres, moods, listening streaks, peak listening days, time-of-day patterns, your track obsession, and artist artwork — all built from your real scrobble data with no external services required.
 
 ## Features
 
@@ -8,6 +8,7 @@ Pulse is a Navidrome plugin that records your listening history and generates ri
 - **Top artists** with artwork (fetched from Last.fm or Navidrome-hosted cover art)
 - **Top tracks and albums** ranked by play count
 - **Top genres** derived from your Navidrome track metadata
+- **Mood breakdown** — see how your listening splits across moods like Chill, Energetic, Happy, and more
 - **Track obsession** — the song you couldn't stop playing
 - **Listening habits** — your peak day of the week and favourite time of day
 - **Listening streak** — longest consecutive days with plays
@@ -95,6 +96,10 @@ Pulse creates a hidden playlist called **Pulse-Data** in your Navidrome library.
 
 On each scheduler run Pulse calls `getSong` for any track it hasn't seen before to retrieve its genre from Navidrome's metadata. Results are cached in the KV store, so after the first run the genre lookup costs zero extra API calls.
 
+### Mood breakdown
+
+Pulse looks for playlists in your Navidrome library named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (exact name, case-insensitive). It reads the track IDs from each matching playlist and cross-references them with your play history to compute a mood play count per period. To use this feature, simply create one or more of these playlists and add tracks to them — no other configuration required.
+
 ### Artist artwork
 
 Pulse calls `getArtistInfo2` to retrieve the artist's image URL from Last.fm (if Navidrome is configured with a Last.fm API key). If no external image is available it falls back to Navidrome's own cover art endpoint. Artwork URLs are cached in the KV store per artist.
@@ -158,6 +163,11 @@ The comment field contains the full payload. See the JSON format section below f
         { "name": "Trip Hop", "count": 21 },
         { "name": "Electronic", "count": 14 }
       ],
+      "mood_breakdown": [
+        { "name": "Chill", "count": 24 },
+        { "name": "Melancholy", "count": 18 },
+        { "name": "Energetic", "count": 11 }
+      ],
       "obsession": {
         "track_name": "Exit Music (For a Film)",
         "artist": "Radiohead",
@@ -216,6 +226,9 @@ Artist artwork requires either a Last.fm API key configured in Navidrome (for ex
 **Genres not appearing**
 Genres are read from your Navidrome track metadata. If your library has no genre tags, no genres will appear. Genre data is fetched and cached progressively — it may take a few scheduler runs to cover all tracks in your history.
 
+**Mood breakdown not appearing**
+Mood breakdown only appears if you have at least one playlist named exactly **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (case-insensitive) in your Navidrome library with tracks in it. Create the playlist, add tracks, then wait for the next scheduler run (up to 5 minutes).
+
 **Pulse-Data playlist keeps appearing**
 This is expected — Pulse creates and manages this playlist automatically. Do not delete it; Pulse will recreate it on the next scheduler run.
 
@@ -261,7 +274,6 @@ Move-Item pulse_new.zip pulse.ndp
 
 ## Roadmap
 
-- Mood breakdown (via cross-referencing Mood plugin playlists)
 - Per-user payloads for multi-user servers
 
 ---
