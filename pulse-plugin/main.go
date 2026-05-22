@@ -24,6 +24,7 @@ type PlayLogEntry struct {
 	TrackID   string  `json:"tid"`
 	TrackName string  `json:"tn"`
 	Artist    string  `json:"a"`
+	ArtistID  string  `json:"aid,omitempty"`
 	Album     string  `json:"al,omitempty"`
 	Duration  float32 `json:"d"`
 	Username  string  `json:"u,omitempty"`
@@ -32,8 +33,9 @@ type PlayLogEntry struct {
 // ── Snapshot types ────────────────────────────────────────────────
 
 type RankedItem struct {
-	Name  string `json:"name"`
-	Count int    `json:"count"`
+	Name     string `json:"name"`
+	Count    int    `json:"count"`
+	ImageURL string `json:"image_url,omitempty"`
 }
 
 type RankedTrack struct {
@@ -362,6 +364,65 @@ func subsonicCall(endpoint, adminUser string) (string, error) {
 	return host.SubsonicAPICall(uri)
 }
 
+func fetchArtistImage(artistID, adminUser string) string {
+	cacheKey := "pulse:artist_img:" + artistID
+	if cached, ok := kvGet(cacheKey); ok {
+		return string(cached)
+	}
+	body, err := subsonicCall("getArtistInfo2.view?id="+url.QueryEscape(artistID)+"&count=0", adminUser)
+	if err == nil {
+		var resp struct {
+			SR struct {
+				ArtistInfo2 struct {
+					LargeImageUrl  string `json:"largeImageUrl"`
+					MediumImageUrl string `json:"mediumImageUrl"`
+				} `json:"artistInfo2"`
+			} `json:"subsonic-response"`
+		}
+		if json.Unmarshal([]byte(body), &resp) == nil {
+			imgURL := resp.SR.ArtistInfo2.LargeImageUrl
+			if imgURL == "" {
+				imgURL = resp.SR.ArtistInfo2.MediumImageUrl
+			}
+			if imgURL != "" {
+				kvSet(cacheKey, []byte(imgURL))
+				return imgURL
+			}
+		}
+	}
+	// Fall back to Navidrome-hosted cover art; Cirque will append auth params.
+	fallback := "rest/getCoverArt.view?id=" + url.QueryEscape(artistID)
+	kvSet(cacheKey, []byte(fallback))
+	return fallback
+}
+
+func enrichArtistImages(payload *PulsePayload, artistIDs map[string]string, adminUser string) {
+	imgCache := map[string]string{}
+	resolve := func(name string) string {
+		id := artistIDs[name]
+		if id == "" {
+			return ""
+		}
+		if cached, ok := imgCache[id]; ok {
+			return cached
+		}
+		u := fetchArtistImage(id, adminUser)
+		imgCache[id] = u
+		return u
+	}
+	enrich := func(snaps map[string]Snapshot) {
+		for key, snap := range snaps {
+			for i := range snap.TopArtists {
+				snap.TopArtists[i].ImageURL = resolve(snap.TopArtists[i].Name)
+			}
+			snaps[key] = snap
+		}
+	}
+	enrich(payload.Weekly)
+	enrich(payload.Monthly)
+	enrich(payload.Yearly)
+}
+
 func findOrCreatePulsePlaylist(adminUser string) (string, error) {
 	if cached, ok := kvGet(playlistIDCacheKey); ok && len(cached) > 0 {
 		return string(cached), nil
@@ -596,8 +657,16 @@ func runUpdate() {
 		payload.Yearly = map[string]Snapshot{}
 	}
 
+	// Build artist name → ID map from all logs (for image enrichment).
+	artistIDs := map[string]string{}
+
 	for username := range usernames {
 		entries := loadPlayLogs(username, nowT.AddDate(-lookbackYears, 0, 0))
+		for _, e := range entries {
+			if e.ArtistID != "" && e.Artist != "" {
+				artistIDs[e.Artist] = e.ArtistID
+			}
+		}
 
 		for i := 0; i < weeklyCount; i++ {
 			ws := weekStart(nowT.AddDate(0, 0, -i*7))
@@ -632,6 +701,8 @@ func runUpdate() {
 			}
 		}
 	}
+
+	enrichArtistImages(&payload, artistIDs, adminUser)
 
 	jsonBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -684,12 +755,17 @@ func (p *pulsePlugin) Scrobble(req scrobbler.ScrobbleRequest) error {
 		return nil
 	}
 	username := resolveUsername(req.Username)
+	artistID := ""
+	if len(req.Track.Artists) > 0 {
+		artistID = req.Track.Artists[0].ID
+	}
 	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: Scrobble user=%q title=%q album=%q", username, req.Track.Title, req.Track.Album))
 	writePlayLog(username, PlayLogEntry{
 		UnixTS:    req.Timestamp,
 		TrackID:   req.Track.ID,
 		TrackName: req.Track.Title,
 		Artist:    req.Track.Artist,
+		ArtistID:  artistID,
 		Album:     req.Track.Album,
 		Duration:  req.Track.Duration,
 		Username:  req.Username,
