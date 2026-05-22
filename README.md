@@ -1,15 +1,17 @@
 # Pulse for Navidrome
 
-Pulse is a Navidrome plugin that records your listening history and generates rich, Spotify Wrapped-style recaps for the week, month, and year. It tracks top artists, top tracks, top albums, listening streaks, peak listening days, time-of-day patterns, and your track obsession — all built from your real scrobble data.
+Pulse is a Navidrome plugin that records your listening history and generates rich, Spotify Wrapped-style recaps for the week, month, and year. It tracks top artists, tracks, albums, and genres, listening streaks, peak listening days, time-of-day patterns, your track obsession, and artist artwork — all built from your real scrobble data with no external services required.
 
 ## Features
 
 - **Listening recaps** for any combination of weekly, monthly, and yearly periods
-- **Top artists, tracks, and albums** ranked by play count
+- **Top artists** with artwork (fetched from Last.fm or Navidrome-hosted cover art)
+- **Top tracks and albums** ranked by play count
+- **Top genres** derived from your Navidrome track metadata
 - **Track obsession** — the song you couldn't stop playing
 - **Listening habits** — your peak day of the week and favourite time of day
 - **Listening streak** — longest consecutive days with plays
-- **Quick stats** — total plays, unique artists, unique tracks, daily average
+- **Quick stats** — total plays, unique artists, unique tracks, unique albums, daily average
 - **Demo mode** — generate realistic preview data instantly, no history required
 - **Multi-user** — scrobbles are stored per user
 - **Zero external services** — everything runs inside Navidrome
@@ -77,6 +79,9 @@ Music Player → Subsonic scrobble → Navidrome → Pulse plugin
                                                     ↓
                                          Scheduler fires every 5 minutes
                                                     ↓
+                                  Fetches genres + artwork via Subsonic API
+                                     (results cached in KV after first run)
+                                                    ↓
                                         Generates snapshot JSON payload
                                                     ↓
                                        Writes to "Pulse-Data" playlist comment
@@ -86,13 +91,21 @@ Music Player → Subsonic scrobble → Navidrome → Pulse plugin
 
 Pulse creates a hidden playlist called **Pulse-Data** in your Navidrome library. The playlist comment field holds the full JSON payload. This is a read-only data channel — Pulse manages it automatically and you should not edit or delete this playlist.
 
+### Genre enrichment
+
+On each scheduler run Pulse calls `getSong` for any track it hasn't seen before to retrieve its genre from Navidrome's metadata. Results are cached in the KV store, so after the first run the genre lookup costs zero extra API calls.
+
+### Artist artwork
+
+Pulse calls `getArtistInfo2` to retrieve the artist's image URL from Last.fm (if Navidrome is configured with a Last.fm API key). If no external image is available it falls back to Navidrome's own cover art endpoint. Artwork URLs are cached in the KV store per artist.
+
 ---
 
 ## Viewing Your Stats
 
 ### Cirque
 
-[Cirque](https://github.com/RFLundgren/cirque) is the only app that currently supports the Pulse format. It is an Android music app for Navidrome with a dedicated Pulse screen: animated time counter, artist cards with artwork, track obsession card, stats strip, listening habits, and more.
+[Cirque](https://github.com/RFLundgren/cirque) is the only app that currently supports the Pulse format. It is an Android music app for Navidrome with a dedicated Pulse screen: animated time counter, artist cards with artwork, track obsession card, stats strip, listening habits, genre chips, and more.
 
 1. Install Cirque on your Android device
 2. Connect it to your Navidrome server
@@ -129,8 +142,8 @@ The comment field contains the full payload. See the JSON format section below f
       "listening_streak": 7,
       "summary": "You listened to 347 minutes of music from 12 artists. Your top artist was Radiohead. You couldn't stop playing Exit Music (For a Film) by Radiohead.",
       "top_artists": [
-        { "name": "Radiohead", "count": 23 },
-        { "name": "Portishead", "count": 18 }
+        { "name": "Radiohead", "count": 23, "image_url": "https://lastfm.freetls.fastly.net/..." },
+        { "name": "Portishead", "count": 18, "image_url": "rest/getCoverArt.view?id=ar-abc123" }
       ],
       "top_tracks": [
         { "track_name": "Exit Music (For a Film)", "artist": "Radiohead", "count": 5 },
@@ -140,6 +153,11 @@ The comment field contains the full payload. See the JSON format section below f
         { "name": "OK Computer", "count": 12 },
         { "name": "Dummy", "count": 9 }
       ],
+      "top_genres": [
+        { "name": "Alternative Rock", "count": 34 },
+        { "name": "Trip Hop", "count": 21 },
+        { "name": "Electronic", "count": 14 }
+      ],
       "obsession": {
         "track_name": "Exit Music (For a Film)",
         "artist": "Radiohead",
@@ -147,12 +165,12 @@ The comment field contains the full payload. See the JSON format section below f
       }
     }
   },
-  "yearly": { ... },
-  "weekly": { ... }
+  "yearly": { "...": "..." },
+  "weekly": { "...": "..." }
 }
 ```
 
-All fields except `period`, `total_minutes`, and `summary` are optional — clients should handle missing fields gracefully.
+All fields except `period`, `total_minutes`, and `summary` are optional — clients should handle missing fields gracefully. The `image_url` on artists may be an absolute URL (Last.fm CDN) or a relative Navidrome path; clients should append Subsonic auth parameters to relative paths.
 
 ---
 
@@ -192,6 +210,12 @@ Some Navidrome builds do not display the config UI for scrobbler plugins. The pl
 - Check that the player is connected to the same Navidrome server
 - Check Navidrome logs for `Pulse: Scrobble` entries — if absent, the player isn't submitting scrobbles
 
+**Artist artwork not appearing**
+Artist artwork requires either a Last.fm API key configured in Navidrome (for external images) or locally stored cover art. If neither is available the artist card will show a letter placeholder. Artwork is fetched and cached on the first scheduler run after a track is scrobbled.
+
+**Genres not appearing**
+Genres are read from your Navidrome track metadata. If your library has no genre tags, no genres will appear. Genre data is fetched and cached progressively — it may take a few scheduler runs to cover all tracks in your history.
+
 **Pulse-Data playlist keeps appearing**
 This is expected — Pulse creates and manages this playlist automatically. Do not delete it; Pulse will recreate it on the next scheduler run.
 
@@ -201,9 +225,9 @@ This is expected — Pulse creates and manages this playlist automatically. Do n
 
 | Permission | Why |
 |---|---|
-| `kvstore` | Store play logs and generated snapshots |
+| `kvstore` | Store play logs, genre cache, artwork cache, and generated snapshots |
 | `users` | Identify the admin user for API calls |
-| `subsonicapi` | Create and update the Pulse-Data playlist |
+| `subsonicapi` | Fetch track genres and artist artwork; create and update the Pulse-Data playlist |
 | `scheduler` | Run every 5 minutes to generate snapshots |
 | `config` | Read configured username and period settings |
 
@@ -237,9 +261,7 @@ Move-Item pulse_new.zip pulse.ndp
 
 ## Roadmap
 
-- Genre breakdown (via Subsonic `getSong` API)
 - Mood breakdown (via cross-referencing Mood plugin playlists)
-- Artist artwork in snapshots
 - Per-user payloads for multi-user servers
 
 ---
