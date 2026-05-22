@@ -90,7 +90,7 @@ Music Player → Subsonic scrobble → Navidrome → Pulse plugin
                                          Cirque app (or any client) reads it
 ```
 
-Pulse creates a hidden playlist called **Pulse-Data** in your Navidrome library. The playlist comment field holds the full JSON payload. This is a read-only data channel — Pulse manages it automatically and you should not edit or delete this playlist.
+Pulse creates a playlist called **Pulse-Data** in your Navidrome library. The playlist comment field holds the full JSON payload. This is a read-only data channel — Pulse manages it automatically and you should not edit or delete this playlist.
 
 ### Genre enrichment
 
@@ -229,8 +229,8 @@ Genres are read from your Navidrome track metadata. If your library has no genre
 **Mood breakdown not appearing**
 Mood breakdown only appears if you have at least one playlist named exactly **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (case-insensitive) in your Navidrome library with tracks in it. Create the playlist, add tracks, then wait for the next scheduler run (up to 5 minutes).
 
-**Pulse-Data playlist keeps appearing**
-This is expected — Pulse creates and manages this playlist automatically. Do not delete it; Pulse will recreate it on the next scheduler run.
+**Pulse-Data playlist is visible in my library**
+This is expected — Pulse creates a regular playlist to store its data and it will appear in your library alongside your other playlists. Do not delete it; Pulse will recreate it on the next scheduler run.
 
 ---
 
