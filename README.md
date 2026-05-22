@@ -8,7 +8,7 @@ Pulse is a Navidrome plugin that records your listening history and generates ri
 - **Top artists** with artwork (fetched from Last.fm or Navidrome-hosted cover art)
 - **Top tracks and albums** ranked by play count
 - **Top genres** derived from your Navidrome track metadata
-- **Mood breakdown** — see how your listening splits across moods like Chill, Energetic, Happy, and more
+- **Mood breakdown** — see how your listening splits across moods like Chill, Energetic, Happy, and more (requires the Navidrome Mood plugin or manually curated mood playlists)
 - **Track obsession** — the song you couldn't stop playing
 - **Listening habits** — your peak day of the week and favourite time of day
 - **Listening streak** — longest consecutive days with plays
@@ -98,7 +98,9 @@ On each scheduler run Pulse calls `getSong` for any track it hasn't seen before 
 
 ### Mood breakdown
 
-Pulse looks for playlists in your Navidrome library named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (exact name, case-insensitive). It reads the track IDs from each matching playlist and cross-references them with your play history to compute a mood play count per period. To use this feature, simply create one or more of these playlists and add tracks to them — no other configuration required.
+Pulse looks for playlists in your Navidrome library named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (exact name, case-insensitive). It reads the track IDs from each matching playlist and cross-references them with your play history to compute a mood play count per period.
+
+The easiest way to get these playlists is to install the **[Navidrome Mood plugin](https://github.com/navidrome/navidrome-plugins)**, which automatically creates and maintains them based on your library's audio features. Alternatively you can create the playlists manually and curate them yourself. Either way, once the playlists exist and contain tracks, Pulse will pick them up on the next scheduler run with no additional configuration.
 
 ### Artist artwork
 
@@ -227,7 +229,7 @@ Artist artwork requires either a Last.fm API key configured in Navidrome (for ex
 Genres are read from your Navidrome track metadata. If your library has no genre tags, no genres will appear. Genre data is fetched and cached progressively — it may take a few scheduler runs to cover all tracks in your history.
 
 **Mood breakdown not appearing**
-Mood breakdown only appears if you have at least one playlist named exactly **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (case-insensitive) in your Navidrome library with tracks in it. Create the playlist, add tracks, then wait for the next scheduler run (up to 5 minutes).
+Mood breakdown requires playlists named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (case-insensitive) to exist in your Navidrome library with tracks in them. The easiest way to get these is to install the Navidrome Mood plugin, which creates and maintains them automatically. You can also create them manually. Once the playlists exist, wait up to 5 minutes for the next scheduler run.
 
 **Pulse-Data playlist is visible in my library**
 This is expected — Pulse creates a regular playlist to store its data and it will appear in your library alongside your other playlists. Do not delete it; Pulse will recreate it on the next scheduler run.
