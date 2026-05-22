@@ -16,11 +16,19 @@ Pulse is a Navidrome plugin that records your listening history and generates ri
 
 ---
 
+## Viewing Your Stats — Important Note
+
+**Pulse data is currently only visible in [Cirque](https://github.com/RFLundgren/cirque)**, an Android music app for Navidrome built specifically to read and render this format.
+
+Other Subsonic clients (Symfonium, Finamp, DSub, etc.) will see the `Pulse-Data` playlist in your library but will treat it as a normal empty playlist — they have no knowledge of the JSON payload in the comment field. For another app to display Pulse data it would need to implement support for the format documented below. The JSON schema is open and stable, and any developer is welcome to add support.
+
+---
+
 ## Requirements
 
 - **Navidrome** with plugin support (build dated 2026-03-03 or later)
 - A **Subsonic-compatible music player** that submits scrobbles (Symfonium, Finamp, DSub, Substreamer, etc.)
-- The **Cirque** Android app for the full visual wrap-up experience (optional — the raw JSON data is also readable by any tool)
+- The **Cirque** Android app to view your stats (see note above)
 
 ---
 
@@ -82,23 +90,24 @@ Pulse creates a hidden playlist called **Pulse-Data** in your Navidrome library.
 
 ## Viewing Your Stats
 
-### Cirque (recommended)
+### Cirque
 
-[Cirque](https://github.com/RFLundgren/cirque) is an Android music app for Navidrome that includes a dedicated Pulse screen with a full visual wrap-up: animated time counter, artist cards with artwork, track obsession card, stats strip, listening habits, and more.
+[Cirque](https://github.com/RFLundgren/cirque) is the only app that currently supports the Pulse format. It is an Android music app for Navidrome with a dedicated Pulse screen: animated time counter, artist cards with artwork, track obsession card, stats strip, listening habits, and more.
 
-1. Open Cirque and connect it to your Navidrome server
-2. Tap **Pulse** in the navigation
-3. Select a period (Monthly, Yearly, Weekly)
+1. Install Cirque on your Android device
+2. Connect it to your Navidrome server
+3. Tap **Pulse** in the navigation
+4. Select a period (Monthly, Yearly, Weekly)
 
-### Raw JSON
+### For Developers — Raw JSON
 
-The snapshot data is stored as JSON in the `Pulse-Data` playlist comment. You can read it directly via the Subsonic API:
+The snapshot data is stored as JSON in the `Pulse-Data` playlist comment. Any app can read it via the Subsonic API:
 
 ```
 GET /rest/getPlaylist.view?id=<PULSE_DATA_PLAYLIST_ID>&u=admin&...
 ```
 
-The comment field contains the full payload.
+The comment field contains the full payload. See the JSON format section below for the schema. If you add Pulse support to another app, please open an issue or PR — we'd love to list it here.
 
 ---
 
