@@ -10,7 +10,7 @@ Pulse is a Navidrome plugin that records your listening history and generates ri
 - **Top genres** derived from your Navidrome track metadata
 - **Mood breakdown** — see how your listening splits across moods like Chill, Energetic, Happy, and more (requires the Navidrome Mood plugin or manually curated mood playlists)
 - **Track obsession** — the song you couldn't stop playing
-- **Listening habits** — your peak day of the week and favourite time of day
+- **Listening habits** — your peak day of the week, favourite time of day, weekday vs weekend split, daypart breakdown, and hourly listening patterns
 - **Listening streak** — longest consecutive days with plays
 - **Quick stats** — total plays, unique artists, unique tracks, unique albums, daily average
 - **Demo mode** — generate realistic preview data instantly, no history required
@@ -148,6 +148,22 @@ The comment field contains the full payload. See the JSON format section below f
       "peak_day": "Saturday",
       "time_of_day": "Evening",
       "listening_streak": 7,
+      "weekday_weekend_breakdown": [
+        { "name": "Weekday", "count": 61 },
+        { "name": "Weekend", "count": 28 }
+      ],
+      "daypart_breakdown": [
+        { "name": "Morning", "count": 9 },
+        { "name": "Afternoon", "count": 21 },
+        { "name": "Evening", "count": 43 },
+        { "name": "Night", "count": 16 }
+      ],
+      "hourly_breakdown": [
+        { "name": "07:00", "count": 4 },
+        { "name": "12:00", "count": 11 },
+        { "name": "18:00", "count": 18 },
+        { "name": "21:00", "count": 23 }
+      ],
       "summary": "You listened to 347 minutes of music from 12 artists. Your top artist was Radiohead. You couldn't stop playing Exit Music (For a Film) by Radiohead.",
       "top_artists": [
         { "name": "Radiohead", "count": 23, "image_url": "https://lastfm.freetls.fastly.net/..." },
@@ -183,7 +199,7 @@ The comment field contains the full payload. See the JSON format section below f
 }
 ```
 
-All fields except `period`, `total_minutes`, and `summary` are optional — clients should handle missing fields gracefully. The `image_url` on artists may be an absolute URL (Last.fm CDN) or a relative Navidrome path; clients should append Subsonic auth parameters to relative paths.
+All fields except `period`, `total_minutes`, and `summary` are optional — clients should handle missing fields gracefully. The richer time-analysis arrays (`weekday_weekend_breakdown`, `daypart_breakdown`, and `hourly_breakdown`) are additive and may be absent in older snapshots or clients. The `image_url` on artists may be an absolute URL (Last.fm CDN) or a relative Navidrome path; clients should append Subsonic auth parameters to relative paths.
 
 ---
 
@@ -284,3 +300,4 @@ Move-Item pulse_new.zip pulse.ndp
 ## License
 
 MIT
+

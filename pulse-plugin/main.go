@@ -14,11 +14,11 @@ import (
 	"github.com/navidrome/navidrome/plugins/pdk/go/host"
 	"github.com/navidrome/navidrome/plugins/pdk/go/lifecycle"
 	"github.com/navidrome/navidrome/plugins/pdk/go/pdk"
-	"github.com/navidrome/navidrome/plugins/pdk/go/scrobbler"
 	"github.com/navidrome/navidrome/plugins/pdk/go/scheduler"
+	"github.com/navidrome/navidrome/plugins/pdk/go/scrobbler"
 )
 
-// ── Storage types ─────────────────────────────────────────────────
+// Storage types
 
 type PlayLogEntry struct {
 	UnixTS    int64   `json:"ts"`
@@ -31,7 +31,7 @@ type PlayLogEntry struct {
 	Username  string  `json:"u,omitempty"`
 }
 
-// ── Snapshot types ────────────────────────────────────────────────
+// Snapshot types
 
 type RankedItem struct {
 	Name     string `json:"name"`
@@ -53,23 +53,26 @@ type ObsessionStat struct {
 }
 
 type Snapshot struct {
-	Period          string        `json:"period"`
-	TotalMins       int           `json:"total_minutes"`
-	TotalPlays      int           `json:"total_plays"`
-	UniqueArtists   int           `json:"unique_artists"`
-	UniqueTracks    int           `json:"unique_tracks"`
-	UniqueAlbums    int           `json:"unique_albums,omitempty"`
-	DailyAvgMins    int           `json:"daily_avg_minutes"`
-	PeakDay         string        `json:"peak_day,omitempty"`
-	TimeOfDay       string        `json:"time_of_day,omitempty"`
-	ListeningStreak int           `json:"listening_streak,omitempty"`
-	Summary         string        `json:"summary"`
-	TopArtists      []RankedItem   `json:"top_artists"`
-	TopTracks       []RankedTrack  `json:"top_tracks,omitempty"`
-	TopAlbums       []RankedItem   `json:"top_albums,omitempty"`
-	TopGenres       []RankedItem   `json:"top_genres,omitempty"`
-	MoodBreakdown   []RankedItem   `json:"mood_breakdown,omitempty"`
-	Obsession       *ObsessionStat `json:"obsession,omitempty"`
+	Period                  string         `json:"period"`
+	TotalMins               int            `json:"total_minutes"`
+	TotalPlays              int            `json:"total_plays"`
+	UniqueArtists           int            `json:"unique_artists"`
+	UniqueTracks            int            `json:"unique_tracks"`
+	UniqueAlbums            int            `json:"unique_albums,omitempty"`
+	DailyAvgMins            int            `json:"daily_avg_minutes"`
+	PeakDay                 string         `json:"peak_day,omitempty"`
+	TimeOfDay               string         `json:"time_of_day,omitempty"`
+	ListeningStreak         int            `json:"listening_streak,omitempty"`
+	WeekdayWeekendBreakdown []RankedItem   `json:"weekday_weekend_breakdown,omitempty"`
+	DaypartBreakdown        []RankedItem   `json:"daypart_breakdown,omitempty"`
+	HourlyBreakdown         []RankedItem   `json:"hourly_breakdown,omitempty"`
+	Summary                 string         `json:"summary"`
+	TopArtists              []RankedItem   `json:"top_artists"`
+	TopTracks               []RankedTrack  `json:"top_tracks,omitempty"`
+	TopAlbums               []RankedItem   `json:"top_albums,omitempty"`
+	TopGenres               []RankedItem   `json:"top_genres,omitempty"`
+	MoodBreakdown           []RankedItem   `json:"mood_breakdown,omitempty"`
+	Obsession               *ObsessionStat `json:"obsession,omitempty"`
 }
 
 type PulsePayload struct {
@@ -78,7 +81,7 @@ type PulsePayload struct {
 	Yearly  map[string]Snapshot `json:"yearly,omitempty"`
 }
 
-// ── KV helpers ────────────────────────────────────────────────────
+// KV helpers
 
 func kvGet(key string) ([]byte, bool) {
 	data, ok, _ := host.KVStoreGet(key)
@@ -89,7 +92,7 @@ func kvSet(key string, data []byte) {
 	host.KVStoreSet(key, data) //nolint
 }
 
-// ── Play log storage ──────────────────────────────────────────────
+// Play log storage
 
 func logKeyPrefix(username string) string {
 	return "pulse:log:" + username + ":"
@@ -142,7 +145,7 @@ func filterByPeriod(entries []PlayLogEntry, start, end time.Time) []PlayLogEntry
 	return out
 }
 
-// ── Snapshot generation ───────────────────────────────────────────
+// Snapshot generation
 
 func daysInPeriod(periodKey string) int {
 	if strings.Contains(periodKey, "W") {
@@ -214,8 +217,11 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 	trackCount := map[tk]int{}
 	totalSecs := float64(0)
 
-	dayOfWeekCount := [7]int{}  // 0=Sunday … 6=Saturday
-	timeOfDayCount := [4]int{}  // 0=Morning 1=Afternoon 2=Evening 3=Night
+	dayOfWeekCount := [7]int{} // 0=Sunday ... 6=Saturday
+	timeOfDayCount := [4]int{} // 0=Morning 1=Afternoon 2=Evening 3=Night
+	hourlyCount := [24]int{}
+	weekdayCount := 0
+	weekendCount := 0
 
 	for _, e := range entries {
 		if e.Artist != "" {
@@ -239,7 +245,15 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 
 		t := time.Unix(e.UnixTS, 0).In(loc)
 		dayOfWeekCount[t.Weekday()]++
+		if t.Weekday() == time.Saturday || t.Weekday() == time.Sunday {
+			weekendCount++
+		} else {
+			weekdayCount++
+		}
 		h := t.Hour()
+		if h >= 0 && h < len(hourlyCount) {
+			hourlyCount[h]++
+		}
 		switch {
 		case h >= 5 && h < 12:
 			timeOfDayCount[0]++
@@ -272,7 +286,6 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		return out
 	}
 
-	// Top tracks
 	type tkv struct {
 		k tk
 		v int
@@ -290,7 +303,6 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		topTracks = append(topTracks, RankedTrack{TrackName: p.k.name, Artist: p.k.artist, Count: p.v})
 	}
 
-	// Obsession: most played track with ≥ 3 plays
 	var best tk
 	var bestCount int
 	if len(trackPairs) > 0 && trackPairs[0].v >= 3 {
@@ -298,7 +310,6 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		bestCount = trackPairs[0].v
 	}
 
-	// Peak day of week
 	peakDay := ""
 	peakDayCount := 0
 	dayNames := [7]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
@@ -309,7 +320,6 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		}
 	}
 
-	// Time of day
 	timeLabels := [4]string{"Morning", "Afternoon", "Evening", "Night"}
 	timeOfDay := ""
 	timeOfDayMax := 0
@@ -317,6 +327,28 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		if c > timeOfDayMax {
 			timeOfDayMax = c
 			timeOfDay = timeLabels[i]
+		}
+	}
+
+	weekdayWeekend := []RankedItem{}
+	if weekdayCount > 0 {
+		weekdayWeekend = append(weekdayWeekend, RankedItem{Name: "Weekday", Count: weekdayCount})
+	}
+	if weekendCount > 0 {
+		weekdayWeekend = append(weekdayWeekend, RankedItem{Name: "Weekend", Count: weekendCount})
+	}
+
+	daypartBreakdown := []RankedItem{}
+	for i, c := range timeOfDayCount {
+		if c > 0 {
+			daypartBreakdown = append(daypartBreakdown, RankedItem{Name: timeLabels[i], Count: c})
+		}
+	}
+
+	hourlyBreakdown := []RankedItem{}
+	for hour, c := range hourlyCount {
+		if c > 0 {
+			hourlyBreakdown = append(hourlyBreakdown, RankedItem{Name: fmt.Sprintf("%02d:00", hour), Count: c})
 		}
 	}
 
@@ -328,21 +360,24 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 	}
 
 	snap := Snapshot{
-		Period:          periodKey,
-		TotalMins:       totalMins,
-		TotalPlays:      len(entries),
-		UniqueArtists:   len(artistCount),
-		UniqueTracks:    len(trackCount),
-		UniqueAlbums:    len(albumCount),
-		DailyAvgMins:    dailyAvg,
-		PeakDay:         peakDay,
-		TimeOfDay:       timeOfDay,
-		ListeningStreak: listeningStreak(entries, loc),
-		TopArtists:    topNItems(artistCount, 5),
-		TopTracks:     topTracks,
-		TopAlbums:     topNItems(albumCount, 5),
-		TopGenres:     topNItems(genreCount, 5),
-		MoodBreakdown: topNItems(moodCount, 9),
+		Period:                  periodKey,
+		TotalMins:               totalMins,
+		TotalPlays:              len(entries),
+		UniqueArtists:           len(artistCount),
+		UniqueTracks:            len(trackCount),
+		UniqueAlbums:            len(albumCount),
+		DailyAvgMins:            dailyAvg,
+		PeakDay:                 peakDay,
+		TimeOfDay:               timeOfDay,
+		ListeningStreak:         listeningStreak(entries, loc),
+		WeekdayWeekendBreakdown: weekdayWeekend,
+		DaypartBreakdown:        daypartBreakdown,
+		HourlyBreakdown:         hourlyBreakdown,
+		TopArtists:              topNItems(artistCount, 5),
+		TopTracks:               topTracks,
+		TopAlbums:               topNItems(albumCount, 5),
+		TopGenres:               topNItems(genreCount, 5),
+		MoodBreakdown:           topNItems(moodCount, 9),
 	}
 
 	summary := fmt.Sprintf("You listened to %d minutes of music.", snap.TotalMins)
@@ -363,8 +398,6 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 	snap.Summary = summary
 	return snap
 }
-
-// ── Playlist management ───────────────────────────────────────────
 
 const (
 	pulsePlaylistName  = "Pulse-Data"
@@ -596,7 +629,9 @@ func configBool(key string, def bool) bool {
 }
 
 func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
-	artists := []string{"Divinyls", "Radiohead", "Portishead", "Massive Attack", "Björk", "The Cure", "Depeche Mode", "New Order"}
+	p := PulsePayload{}
+	now := time.Now().UTC()
+	artists := []string{"Divinyls", "Radiohead", "Portishead", "Massive Attack", "Bjork", "The Cure", "Depeche Mode", "New Order"}
 	obsessionTracks := []struct{ track, artist string }{
 		{"Disintegration", "The Cure"},
 		{"Exit Music (For a Film)", "Radiohead"},
@@ -626,6 +661,7 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 		{TrackName: "I Touch Myself", Artist: "Divinyls", Count: 3},
 		{TrackName: "Running Up That Hill", Artist: "Kate Bush", Count: 3},
 	}
+
 	demoAlbums := []RankedItem{
 		{Name: "Dummy", Count: 9},
 		{Name: "OK Computer", Count: 8},
@@ -633,6 +669,7 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 		{Name: "Disintegration", Count: 6},
 		{Name: "Debut", Count: 5},
 	}
+
 	peakDays := []string{"Saturday", "Sunday", "Friday", "Wednesday", "Thursday"}
 	timeOfDays := []string{"Evening", "Night", "Afternoon", "Evening", "Night"}
 
@@ -644,6 +681,7 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 			}
 			top = append(top, RankedItem{Name: a, Count: 20 - seed%3 - i*2})
 		}
+
 		obs := obsessionTracks[seed%len(obsessionTracks)]
 		mins := 280 + seed*37
 		obsCount := 4 + seed%4
@@ -652,38 +690,41 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 		if dailyAvg == 0 {
 			dailyAvg = 1
 		}
+
 		tracks := make([]RankedTrack, len(demoTracks))
 		for i, t := range demoTracks {
 			tracks[i] = RankedTrack{TrackName: t.TrackName, Artist: t.Artist, Count: t.Count + seed%2}
 		}
+
 		albums := make([]RankedItem, len(demoAlbums))
 		for i, a := range demoAlbums {
 			albums[i] = RankedItem{Name: a.Name, Count: a.Count + seed%3}
 		}
+
 		summary := fmt.Sprintf("You listened to %d minutes of music from %d artists. Your top artist was %s. You couldn't stop playing %s by %s.", mins, 6+seed%4, top[0].Name, obs.track, obs.artist)
 		return Snapshot{
-			Period:          periodKey,
-			TotalMins:       mins,
-			TotalPlays:      45 + seed*8,
-			UniqueArtists:   6 + seed%4,
-			UniqueTracks:    22 + seed*3,
-			UniqueAlbums:    8 + seed%3,
-			DailyAvgMins:    dailyAvg,
-			PeakDay:         peakDays[seed%len(peakDays)],
-			TimeOfDay:       timeOfDays[seed%len(timeOfDays)],
-			ListeningStreak: 3 + seed%5,
-			Summary:         summary,
-			TopArtists:    top,
-			TopTracks:     tracks,
-			TopAlbums:     albums,
-			TopGenres:     demoGenres,
-			MoodBreakdown: demoMoods,
-			Obsession:     &ObsessionStat{TrackName: obs.track, Artist: obs.artist, PlayCount: obsCount},
+			Period:                  periodKey,
+			TotalMins:               mins,
+			TotalPlays:              45 + seed*8,
+			UniqueArtists:           6 + seed%4,
+			UniqueTracks:            22 + seed*3,
+			UniqueAlbums:            8 + seed%3,
+			DailyAvgMins:            dailyAvg,
+			PeakDay:                 peakDays[seed%len(peakDays)],
+			TimeOfDay:               timeOfDays[seed%len(timeOfDays)],
+			ListeningStreak:         3 + seed%5,
+			WeekdayWeekendBreakdown: []RankedItem{{Name: "Weekday", Count: 22 + seed*2}, {Name: "Weekend", Count: 8 + seed}},
+			DaypartBreakdown:        []RankedItem{{Name: "Morning", Count: 4 + seed}, {Name: "Afternoon", Count: 7 + seed}, {Name: "Evening", Count: 15 + seed*2}, {Name: "Night", Count: 4 + seed}},
+			HourlyBreakdown:         []RankedItem{{Name: "07:00", Count: 2 + seed}, {Name: "12:00", Count: 4 + seed}, {Name: "18:00", Count: 6 + seed}, {Name: "21:00", Count: 8 + seed}},
+			Summary:                 summary,
+			TopArtists:              top,
+			TopTracks:               tracks,
+			TopAlbums:               albums,
+			TopGenres:               demoGenres,
+			MoodBreakdown:           demoMoods,
+			Obsession:               &ObsessionStat{TrackName: obs.track, Artist: obs.artist, PlayCount: obsCount},
 		}
 	}
-
-	p := PulsePayload{}
-	now := time.Now().UTC()
 
 	if weeklyCount > 0 {
 		p.Weekly = map[string]Snapshot{}
@@ -694,6 +735,7 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 			p.Weekly[key] = makeSnap(key, i+1)
 		}
 	}
+
 	if monthlyCount > 0 {
 		p.Monthly = map[string]Snapshot{}
 		for i := 0; i < monthlyCount; i++ {
@@ -702,6 +744,7 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 			p.Monthly[key] = makeSnap(key, i+2)
 		}
 	}
+
 	if yearlyCount > 0 {
 		p.Yearly = map[string]Snapshot{}
 		for i := 0; i < yearlyCount; i++ {
@@ -709,6 +752,7 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 			p.Yearly[key] = makeSnap(key, (i+1)*5)
 		}
 	}
+
 	return p
 }
 
@@ -874,7 +918,7 @@ func runUpdate() {
 	pdk.Log(pdk.LogInfo, "Pulse: snapshot written to playlist "+playlistID)
 }
 
-// ── Plugin implementation ─────────────────────────────────────────
+// Plugin implementation
 
 var lastKnownUser string
 
