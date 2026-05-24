@@ -15,6 +15,7 @@ Pulse is a Navidrome plugin that records your listening history and generates ri
 - **Quick stats** — total plays, unique artists, unique tracks, unique albums, daily average
 - **Diversity metrics** � variety score, repeat ratio, and concentration signals that show whether a period was broad, balanced, or driven by a tight rotation of favourites
 - **Demo mode** — generate realistic preview data instantly, no history required
+- **Library recency** � recent additions vs long-owned favourites, using cached library-added timestamps when Navidrome provides them
 - **Multi-user** — scrobbles are stored per user
 - **Zero external services** — everything runs inside Navidrome
 
@@ -94,9 +95,9 @@ Music Player → Subsonic scrobble → Navidrome → Pulse plugin
 
 Pulse creates a playlist called **Pulse-Data** in your Navidrome library. The playlist comment field holds the full JSON payload. This is a read-only data channel — Pulse manages it automatically and you should not edit or delete this playlist.
 
-### Genre enrichment
+### Track metadata enrichment
 
-On each scheduler run Pulse calls `getSong` for any track it hasn't seen before to retrieve its genre from Navidrome's metadata. Results are cached in the KV store, so after the first run the genre lookup costs zero extra API calls.
+On each scheduler run Pulse calls `getSong` for any track it hasn't seen before to retrieve its genre plus its created/added timestamp from Navidrome's metadata. Results are cached in the KV store, so after the first run the metadata lookup costs zero extra API calls.
 
 ### Mood breakdown
 
@@ -171,6 +172,11 @@ The comment field contains the full payload. See the JSON format section below f
       "artist_concentration": 26,
       "album_concentration": 14,
       "genre_concentration": 38,
+      "library_recency_breakdown": [
+        { "name": "Recent additions", "count": 33 },
+        { "name": "Long-owned", "count": 56 }
+      ],
+      "recent_additions_ratio": 37,
       "top_artists": [
         { "name": "Radiohead", "count": 23, "image_url": "https://lastfm.freetls.fastly.net/..." },
         { "name": "Portishead", "count": 18, "image_url": "rest/getCoverArt.view?id=ar-abc123" }
@@ -205,7 +211,7 @@ The comment field contains the full payload. See the JSON format section below f
 }
 ```
 
-All fields except `period`, `total_minutes`, and `summary` are optional — clients should handle missing fields gracefully. The richer time-analysis arrays (`weekday_weekend_breakdown`, `daypart_breakdown`, and `hourly_breakdown`) plus the diversity metrics (`variety_score`, `repeat_ratio`, `artist_concentration`, `album_concentration`, and `genre_concentration`) are additive and may be absent in older snapshots or clients. The `image_url` on artists may be an absolute URL (Last.fm CDN) or a relative Navidrome path; clients should append Subsonic auth parameters to relative paths.
+All fields except `period`, `total_minutes`, and `summary` are optional — clients should handle missing fields gracefully. The richer time-analysis arrays (`weekday_weekend_breakdown`, `daypart_breakdown`, and `hourly_breakdown`), diversity metrics (`variety_score`, `repeat_ratio`, `artist_concentration`, `album_concentration`, and `genre_concentration`), and library-recency fields (`library_recency_breakdown` and `recent_additions_ratio`) are additive and may be absent in older snapshots or clients. The `image_url` on artists may be an absolute URL (Last.fm CDN) or a relative Navidrome path; clients should append Subsonic auth parameters to relative paths.
 
 ---
 

@@ -71,6 +71,8 @@ type Snapshot struct {
 	ArtistConcentration     int            `json:"artist_concentration,omitempty"`
 	AlbumConcentration      int            `json:"album_concentration,omitempty"`
 	GenreConcentration      int            `json:"genre_concentration,omitempty"`
+	LibraryRecencyBreakdown []RankedItem   `json:"library_recency_breakdown,omitempty"`
+	RecentAdditionsRatio    int            `json:"recent_additions_ratio,omitempty"`
 	Summary                 string         `json:"summary"`
 	TopArtists              []RankedItem   `json:"top_artists"`
 	TopTracks               []RankedTrack  `json:"top_tracks,omitempty"`
@@ -157,7 +159,6 @@ func daysInPeriod(periodKey string) int {
 		return 7
 	}
 	if t, err := time.Parse("2006-01", periodKey); err == nil {
-		// Last day of month trick: day 0 of next month = last day of this month.
 		return time.Date(t.Year(), t.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
 	}
 	if t, err := time.Parse("2006", periodKey); err == nil {
@@ -165,6 +166,58 @@ func daysInPeriod(periodKey string) int {
 		return int(nextYear.Sub(t).Hours() / 24)
 	}
 	return 30
+}
+
+func recentWindowDays(periodKey string) int {
+	if strings.Contains(periodKey, "W") {
+		return 30
+	}
+	if _, err := time.Parse("2006-01", periodKey); err == nil {
+		return 90
+	}
+	if _, err := time.Parse("2006", periodKey); err == nil {
+		return 365
+	}
+	return 90
+}
+
+func periodEnd(periodKey string) time.Time {
+	if strings.Contains(periodKey, "W") {
+		var year, week int
+		if _, err := fmt.Sscanf(periodKey, "%d-W%d", &year, &week); err == nil {
+			jan4 := time.Date(year, 1, 4, 0, 0, 0, 0, time.UTC)
+			start := weekStart(jan4).AddDate(0, 0, (week-1)*7)
+			return start.AddDate(0, 0, 7)
+		}
+	}
+	if t, err := time.Parse("2006-01", periodKey); err == nil {
+		return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
+	}
+	if t, err := time.Parse("2006", periodKey); err == nil {
+		return time.Date(t.Year()+1, 1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	return time.Now().UTC()
+}
+
+func parseSubsonicTimestamp(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	layouts := []string{
+		time.RFC3339,
+		time.RFC3339Nano,
+		"2006-01-02T15:04:05.000Z",
+		"2006-01-02T15:04:05Z",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	}
+	for _, layout := range layouts {
+		if parsed, err := time.Parse(layout, raw); err == nil {
+			return parsed.UTC(), true
+		}
+	}
+	return time.Time{}, false
 }
 
 func listeningStreak(entries []PlayLogEntry, loc *time.Location) int {
@@ -209,7 +262,7 @@ func localLocation() *time.Location {
 	return time.FixedZone("Local", int(hours*3600))
 }
 
-func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[string]string, moodTrackSets map[string]map[string]bool, loc *time.Location) Snapshot {
+func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[string]string, trackCreated map[string]time.Time, moodTrackSets map[string]map[string]bool, loc *time.Location) Snapshot {
 	if len(entries) == 0 {
 		return Snapshot{Period: periodKey, Summary: "No listening data for this period."}
 	}
@@ -221,6 +274,9 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 	type tk struct{ name, artist string }
 	trackCount := map[tk]int{}
 	totalSecs := float64(0)
+	recentlyAddedCount := 0
+	longOwnedCount := 0
+	cutoff := periodEnd(periodKey).AddDate(0, 0, -recentWindowDays(periodKey))
 
 	dayOfWeekCount := [7]int{} // 0=Sunday ... 6=Saturday
 	timeOfDayCount := [4]int{} // 0=Morning 1=Afternoon 2=Evening 3=Night
@@ -247,6 +303,13 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 			}
 		}
 		totalSecs += float64(e.Duration)
+		if createdAt, ok := trackCreated[e.TrackID]; ok && !createdAt.IsZero() {
+			if !createdAt.Before(cutoff) {
+				recentlyAddedCount++
+			} else {
+				longOwnedCount++
+			}
+		}
 
 		t := time.Unix(e.UnixTS, 0).In(loc)
 		dayOfWeekCount[t.Weekday()]++
@@ -364,6 +427,19 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		}
 	}
 
+	libraryRecencyBreakdown := []RankedItem{}
+	if recentlyAddedCount > 0 {
+		libraryRecencyBreakdown = append(libraryRecencyBreakdown, RankedItem{Name: "Recent additions", Count: recentlyAddedCount})
+	}
+	if longOwnedCount > 0 {
+		libraryRecencyBreakdown = append(libraryRecencyBreakdown, RankedItem{Name: "Long-owned", Count: longOwnedCount})
+	}
+	recentAdditionsRatio := 0
+	totalKnownLibraryAge := recentlyAddedCount + longOwnedCount
+	if totalKnownLibraryAge > 0 {
+		recentAdditionsRatio = recentlyAddedCount * 100 / totalKnownLibraryAge
+	}
+
 	totalMins := int(totalSecs / 60)
 	periodDays := daysInPeriod(periodKey)
 	dailyAvg := totalMins / periodDays
@@ -428,6 +504,8 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		ArtistConcentration:     artistConcentration,
 		AlbumConcentration:      albumConcentration,
 		GenreConcentration:      genreConcentration,
+		LibraryRecencyBreakdown: libraryRecencyBreakdown,
+		RecentAdditionsRatio:    recentAdditionsRatio,
 		TopArtists:              topNItems(artistCount, 5),
 		TopTracks:               topTracks,
 		TopAlbums:               topNItems(albumCount, 5),
@@ -449,6 +527,16 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 			PlayCount: bestCount,
 		}
 		summary += fmt.Sprintf(" You couldn't stop playing %s by %s.", best.name, best.artist)
+	}
+	if totalKnownLibraryAge > 0 {
+		switch {
+		case snap.RecentAdditionsRatio >= 60:
+			summary += " Recent additions shaped much of this period."
+		case snap.RecentAdditionsRatio <= 25:
+			summary += " Long-owned library favourites did most of the work this time."
+		default:
+			summary += " Newer arrivals and long-held favourites stayed fairly balanced."
+		}
 	}
 	switch {
 	case snap.VarietyScore >= 70:
@@ -546,31 +634,48 @@ func enrichArtistImages(payload *PulsePayload, artistIDs map[string]string, admi
 	enrich(payload.Yearly)
 }
 
-func fetchTrackGenre(trackID, adminUser string) string {
-	cacheKey := "pulse:genre:" + trackID
-	if cached, ok := kvGet(cacheKey); ok {
-		return string(cached)
+func fetchTrackMetadata(trackID, adminUser string) (string, time.Time) {
+	genreKey := "pulse:genre:" + trackID
+	createdKey := "pulse:created:" + trackID
+	genreCached, hasGenre := kvGet(genreKey)
+	createdCached, hasCreated := kvGet(createdKey)
+	if hasGenre && hasCreated {
+		created, _ := parseSubsonicTimestamp(string(createdCached))
+		return string(genreCached), created
 	}
 	body, err := subsonicCall("getSong.view?id="+url.QueryEscape(trackID), adminUser)
 	if err != nil {
-		return ""
+		if hasGenre {
+			created, _ := parseSubsonicTimestamp(string(createdCached))
+			return string(genreCached), created
+		}
+		return "", time.Time{}
 	}
 	var resp struct {
 		SR struct {
 			Song struct {
-				Genre string `json:"genre"`
+				Genre     string `json:"genre"`
+				Created   string `json:"created"`
+				CreatedAt string `json:"createdAt"`
 			} `json:"song"`
 		} `json:"subsonic-response"`
 	}
 	genre := ""
+	createdRaw := ""
 	if json.Unmarshal([]byte(body), &resp) == nil {
 		genre = strings.TrimSpace(resp.SR.Song.Genre)
+		createdRaw = strings.TrimSpace(resp.SR.Song.Created)
+		if createdRaw == "" {
+			createdRaw = strings.TrimSpace(resp.SR.Song.CreatedAt)
+		}
 	}
-	kvSet(cacheKey, []byte(genre))
-	return genre
+	kvSet(genreKey, []byte(genre))
+	kvSet(createdKey, []byte(createdRaw))
+	created, _ := parseSubsonicTimestamp(createdRaw)
+	return genre, created
 }
 
-// moodPlaylistNames are the exact playlist names (case-insensitive) Pulse looks for.
+// moodPlaylistNames' are the exact playlist names (case-insensitive) Pulse looks for.
 var moodPlaylistNames = []string{
 	"Happy", "Chill", "Energetic", "Melancholy",
 	"Party", "Aggressive", "Study", "Workout", "Sleep",
@@ -932,14 +1037,19 @@ func runUpdate() {
 		}
 	}
 
-	// Phase 2: fetch genres for all unique tracks (cached in KV after first run).
+	// Phase 2: fetch track metadata for all unique tracks (cached in KV after first run).
 	trackGenres := map[string]string{}
+	trackCreated := map[string]time.Time{}
 	for id := range uniqueTrackIDs {
-		if genre := fetchTrackGenre(id, adminUser); genre != "" {
+		genre, createdAt := fetchTrackMetadata(id, adminUser)
+		if genre != "" {
 			trackGenres[id] = genre
 		}
+		if !createdAt.IsZero() {
+			trackCreated[id] = createdAt
+		}
 	}
-	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: genre data for %d/%d unique tracks", len(trackGenres), len(uniqueTrackIDs)))
+	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: metadata for %d/%d genres and %d/%d created dates", len(trackGenres), len(uniqueTrackIDs), len(trackCreated), len(uniqueTrackIDs)))
 
 	// Phase 2.5: fetch mood playlist track sets (fetched fresh each run; playlists can change).
 	moodTrackSets := fetchMoodTrackSets(adminUser)
@@ -956,7 +1066,7 @@ func runUpdate() {
 			key := fmt.Sprintf("%d-W%02d", year, week)
 			pe := filterByPeriod(entries, ws, we)
 			if len(pe) > 0 {
-				payload.Weekly[key] = generateSnapshot(pe, key, trackGenres, moodTrackSets, loc)
+				payload.Weekly[key] = generateSnapshot(pe, key, trackGenres, trackCreated, moodTrackSets, loc)
 			}
 		}
 
@@ -967,7 +1077,7 @@ func runUpdate() {
 			key := start.Format("2006-01")
 			pe := filterByPeriod(entries, start, end)
 			if len(pe) > 0 {
-				payload.Monthly[key] = generateSnapshot(pe, key, trackGenres, moodTrackSets, loc)
+				payload.Monthly[key] = generateSnapshot(pe, key, trackGenres, trackCreated, moodTrackSets, loc)
 			}
 		}
 
@@ -978,7 +1088,7 @@ func runUpdate() {
 			key := start.Format("2006")
 			pe := filterByPeriod(entries, start, end)
 			if len(pe) > 0 {
-				payload.Yearly[key] = generateSnapshot(pe, key, trackGenres, moodTrackSets, loc)
+				payload.Yearly[key] = generateSnapshot(pe, key, trackGenres, trackCreated, moodTrackSets, loc)
 			}
 		}
 	}
