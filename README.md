@@ -13,6 +13,7 @@ Pulse is a Navidrome plugin that records your listening history and generates ri
 - **Listening habits** — your peak day of the week, favourite time of day, weekday vs weekend split, daypart breakdown, and hourly listening patterns
 - **Listening streak** — longest consecutive days with plays
 - **Quick stats** — total plays, unique artists, unique tracks, unique albums, daily average
+- **Diversity metrics** � variety score, repeat ratio, and concentration signals that show whether a period was broad, balanced, or driven by a tight rotation of favourites
 - **Demo mode** — generate realistic preview data instantly, no history required
 - **Multi-user** — scrobbles are stored per user
 - **Zero external services** — everything runs inside Navidrome
@@ -165,6 +166,11 @@ The comment field contains the full payload. See the JSON format section below f
         { "name": "21:00", "count": 23 }
       ],
       "summary": "You listened to 347 minutes of music from 12 artists. Your top artist was Radiohead. You couldn't stop playing Exit Music (For a Film) by Radiohead.",
+      "variety_score": 68,
+      "repeat_ratio": 39,
+      "artist_concentration": 26,
+      "album_concentration": 14,
+      "genre_concentration": 38,
       "top_artists": [
         { "name": "Radiohead", "count": 23, "image_url": "https://lastfm.freetls.fastly.net/..." },
         { "name": "Portishead", "count": 18, "image_url": "rest/getCoverArt.view?id=ar-abc123" }
@@ -199,7 +205,7 @@ The comment field contains the full payload. See the JSON format section below f
 }
 ```
 
-All fields except `period`, `total_minutes`, and `summary` are optional — clients should handle missing fields gracefully. The richer time-analysis arrays (`weekday_weekend_breakdown`, `daypart_breakdown`, and `hourly_breakdown`) are additive and may be absent in older snapshots or clients. The `image_url` on artists may be an absolute URL (Last.fm CDN) or a relative Navidrome path; clients should append Subsonic auth parameters to relative paths.
+All fields except `period`, `total_minutes`, and `summary` are optional — clients should handle missing fields gracefully. The richer time-analysis arrays (`weekday_weekend_breakdown`, `daypart_breakdown`, and `hourly_breakdown`) plus the diversity metrics (`variety_score`, `repeat_ratio`, `artist_concentration`, `album_concentration`, and `genre_concentration`) are additive and may be absent in older snapshots or clients. The `image_url` on artists may be an absolute URL (Last.fm CDN) or a relative Navidrome path; clients should append Subsonic auth parameters to relative paths.
 
 ---
 

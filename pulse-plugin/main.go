@@ -66,6 +66,11 @@ type Snapshot struct {
 	WeekdayWeekendBreakdown []RankedItem   `json:"weekday_weekend_breakdown,omitempty"`
 	DaypartBreakdown        []RankedItem   `json:"daypart_breakdown,omitempty"`
 	HourlyBreakdown         []RankedItem   `json:"hourly_breakdown,omitempty"`
+	VarietyScore            int            `json:"variety_score,omitempty"`
+	RepeatRatio             int            `json:"repeat_ratio,omitempty"`
+	ArtistConcentration     int            `json:"artist_concentration,omitempty"`
+	AlbumConcentration      int            `json:"album_concentration,omitempty"`
+	GenreConcentration      int            `json:"genre_concentration,omitempty"`
 	Summary                 string         `json:"summary"`
 	TopArtists              []RankedItem   `json:"top_artists"`
 	TopTracks               []RankedTrack  `json:"top_tracks,omitempty"`
@@ -286,6 +291,13 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		return out
 	}
 
+	shareOf := func(topCount, total int) int {
+		if topCount <= 0 || total <= 0 {
+			return 0
+		}
+		return topCount * 100 / total
+	}
+
 	type tkv struct {
 		k tk
 		v int
@@ -359,6 +371,44 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		dailyAvg = 1
 	}
 
+	topArtistCount := 0
+	for _, count := range artistCount {
+		if count > topArtistCount {
+			topArtistCount = count
+		}
+	}
+	topAlbumCount := 0
+	for _, count := range albumCount {
+		if count > topAlbumCount {
+			topAlbumCount = count
+		}
+	}
+	topGenreCount := 0
+	genreTotal := 0
+	for _, count := range genreCount {
+		genreTotal += count
+		if count > topGenreCount {
+			topGenreCount = count
+		}
+	}
+
+	repeatRatio := 0
+	repeatedPlays := len(entries) - len(trackCount)
+	if repeatedPlays > 0 {
+		repeatRatio = repeatedPlays * 100 / len(entries)
+	}
+	artistConcentration := shareOf(topArtistCount, len(entries))
+	albumConcentration := shareOf(topAlbumCount, len(entries))
+	genreConcentration := shareOf(topGenreCount, genreTotal)
+	weightedConcentration := float64(repeatRatio)*0.4 + float64(artistConcentration)*0.3 + float64(albumConcentration)*0.2 + float64(genreConcentration)*0.1
+	varietyScore := 100 - int(weightedConcentration+0.5)
+	if varietyScore < 0 {
+		varietyScore = 0
+	}
+	if varietyScore > 100 {
+		varietyScore = 100
+	}
+
 	snap := Snapshot{
 		Period:                  periodKey,
 		TotalMins:               totalMins,
@@ -373,6 +423,11 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		WeekdayWeekendBreakdown: weekdayWeekend,
 		DaypartBreakdown:        daypartBreakdown,
 		HourlyBreakdown:         hourlyBreakdown,
+		VarietyScore:            varietyScore,
+		RepeatRatio:             repeatRatio,
+		ArtistConcentration:     artistConcentration,
+		AlbumConcentration:      albumConcentration,
+		GenreConcentration:      genreConcentration,
 		TopArtists:              topNItems(artistCount, 5),
 		TopTracks:               topTracks,
 		TopAlbums:               topNItems(albumCount, 5),
@@ -394,6 +449,14 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 			PlayCount: bestCount,
 		}
 		summary += fmt.Sprintf(" You couldn't stop playing %s by %s.", best.name, best.artist)
+	}
+	switch {
+	case snap.VarietyScore >= 70:
+		summary += " It was a broad, exploratory listening period."
+	case snap.VarietyScore <= 35:
+		summary += " A tight rotation of favourites carried most of the period."
+	default:
+		summary += " You balanced familiar favourites with a decent spread of variety."
 	}
 	snap.Summary = summary
 	return snap
@@ -701,7 +764,20 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 			albums[i] = RankedItem{Name: a.Name, Count: a.Count + seed%3}
 		}
 
+		varietyScore := 52 + (seed*7)%28
+		repeatRatio := 28 + (seed*5)%24
+		artistConcentration := 22 + (seed*4)%18
+		albumConcentration := 18 + (seed*3)%16
+		genreConcentration := 24 + (seed*2)%14
 		summary := fmt.Sprintf("You listened to %d minutes of music from %d artists. Your top artist was %s. You couldn't stop playing %s by %s.", mins, 6+seed%4, top[0].Name, obs.track, obs.artist)
+		switch {
+		case varietyScore >= 70:
+			summary += " It was a broad, exploratory listening period."
+		case varietyScore <= 35:
+			summary += " A tight rotation of favourites carried most of the period."
+		default:
+			summary += " You balanced familiar favourites with a decent spread of variety."
+		}
 		return Snapshot{
 			Period:                  periodKey,
 			TotalMins:               mins,
@@ -716,6 +792,11 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 			WeekdayWeekendBreakdown: []RankedItem{{Name: "Weekday", Count: 22 + seed*2}, {Name: "Weekend", Count: 8 + seed}},
 			DaypartBreakdown:        []RankedItem{{Name: "Morning", Count: 4 + seed}, {Name: "Afternoon", Count: 7 + seed}, {Name: "Evening", Count: 15 + seed*2}, {Name: "Night", Count: 4 + seed}},
 			HourlyBreakdown:         []RankedItem{{Name: "07:00", Count: 2 + seed}, {Name: "12:00", Count: 4 + seed}, {Name: "18:00", Count: 6 + seed}, {Name: "21:00", Count: 8 + seed}},
+			VarietyScore:            varietyScore,
+			RepeatRatio:             repeatRatio,
+			ArtistConcentration:     artistConcentration,
+			AlbumConcentration:      albumConcentration,
+			GenreConcentration:      genreConcentration,
 			Summary:                 summary,
 			TopArtists:              top,
 			TopTracks:               tracks,
