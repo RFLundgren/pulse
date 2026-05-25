@@ -3,7 +3,7 @@
   "name": "Pulse",
   "id": "pulse",
   "description": "Monthly and Yearly listening wrap-ups for Navidrome.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "author": "Richard Lundgren",
   "config": {
     "schema": {
@@ -49,22 +49,6 @@
           "description": "Delete all stored play logs on the next scheduler run. Turn off again after clearing.",
           "default": false
         },
-        "enhanced_bridge_url": {
-          "type": "string",
-          "title": "Pulse Enhanced Bridge URL",
-          "description": "Optional companion bridge base URL for Cirque-enhanced source/origin/playback-mode events. Leave blank to keep the standard Pulse path only."
-        },
-        "enhanced_bridge_token": {
-          "type": "string",
-          "title": "Pulse Enhanced Bridge Fetch Token",
-          "description": "Optional bearer token used by the plugin to fetch enhanced events from the companion bridge."
-        },
-        "enhanced_bridge_timeout_ms": {
-          "type": "integer",
-          "title": "Pulse Enhanced Bridge Timeout (ms)",
-          "description": "HTTP timeout for fetching enhanced events from the companion bridge.",
-          "default": 5000
-        }
       }
     },
     "uiSchema": {
@@ -113,23 +97,6 @@
             }
           ]
         },
-        {
-          "type": "VerticalLayout",
-          "elements": [
-            {
-              "type": "Control",
-              "scope": "#/properties/enhanced_bridge_url"
-            },
-            {
-              "type": "Control",
-              "scope": "#/properties/enhanced_bridge_token"
-            },
-            {
-              "type": "Control",
-              "scope": "#/properties/enhanced_bridge_timeout_ms"
-            }
-          ]
-        }
       ]
     }
   },

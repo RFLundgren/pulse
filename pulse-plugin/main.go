@@ -772,80 +772,6 @@ func subsonicCall(endpoint, adminUser string) (string, error) {
 	return host.SubsonicAPICall(uri)
 }
 
-func configString(key, def string) string {
-	v, ok := pdk.GetConfig(key)
-	if !ok || strings.TrimSpace(v) == "" {
-		return def
-	}
-	return strings.TrimSpace(v)
-}
-
-func configInt32(key string, def int32) int32 {
-	v, ok := pdk.GetConfig(key)
-	if !ok || strings.TrimSpace(v) == "" {
-		return def
-	}
-	parsed, err := strconv.Atoi(strings.TrimSpace(v))
-	if err != nil {
-		return def
-	}
-	return int32(parsed)
-}
-
-type enhancedBridgeBatch struct {
-	SchemaVersion int                  `json:"schema_version"`
-	Events        []EnhancedEventEntry `json:"events"`
-}
-
-func fetchEnhancedEventsFromBridge(username string, since time.Time) []EnhancedEventEntry {
-	baseURL := strings.TrimRight(configString("enhanced_bridge_url", ""), "/")
-	if baseURL == "" {
-		return nil
-	}
-	bridgeToken := configString("enhanced_bridge_token", "")
-	timeoutMs := configInt32("enhanced_bridge_timeout_ms", 5000)
-	uri := baseURL + "/api/v1/pulse/enhanced-events?username=" + url.QueryEscape(username) + "&since=" + url.QueryEscape(since.UTC().Format(time.RFC3339))
-	headers := map[string]string{
-		"Accept": "application/json",
-	}
-	if bridgeToken != "" {
-		headers["Authorization"] = "Bearer " + bridgeToken
-	}
-	resp, err := host.HTTPSend(host.HTTPRequest{
-		Method:    "GET",
-		URL:       uri,
-		Headers:   headers,
-		TimeoutMs: timeoutMs,
-	})
-	if err != nil {
-		pdk.Log(pdk.LogWarn, "Pulse: enhanced bridge fetch failed: "+err.Error())
-		return nil
-	}
-	if resp == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if resp != nil {
-			pdk.Log(pdk.LogWarn, fmt.Sprintf("Pulse: enhanced bridge fetch returned status %d", resp.StatusCode))
-		}
-		return nil
-	}
-	var payload enhancedBridgeBatch
-	if err := json.Unmarshal(resp.Body, &payload); err != nil {
-		pdk.Log(pdk.LogWarn, "Pulse: enhanced bridge payload parse failed: "+err.Error())
-		return nil
-	}
-	var accepted []EnhancedEventEntry
-	for _, event := range payload.Events {
-		normalized, ok := normalizeEnhancedEvent(event)
-		if !ok || normalized.Username != username {
-			continue
-		}
-		writeEnhancedEvent(username, normalized)
-		accepted = append(accepted, normalized)
-	}
-	if len(accepted) > 0 {
-		pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: fetched %d enhanced events from bridge for user=%q", len(accepted), username))
-	}
-	return accepted
-}
 
 func fetchArtistImage(artistID, adminUser string) string {
 	cacheKey := "pulse:artist_img:" + artistID
@@ -1300,7 +1226,6 @@ func runUpdate() {
 	enhancedSince := nowT.AddDate(-lookbackYears, 0, 0)
 
 	for username := range usernames {
-		fetchEnhancedEventsFromBridge(username, enhancedSince)
 		entries := loadPlayLogs(username, enhancedSince)
 		enhanced := loadEnhancedEvents(username, enhancedSince)
 		allEntries[username] = entries
