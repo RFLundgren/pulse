@@ -69,6 +69,12 @@ type SourceOriginItem struct {
 	Count  int    `json:"count"`
 }
 
+type ListeningSession struct {
+	StartTS   int64
+	EndTS     int64
+	PlayCount int
+}
+
 type Snapshot struct {
 	Period                  string             `json:"period"`
 	TotalMins               int                `json:"total_minutes"`
@@ -90,6 +96,13 @@ type Snapshot struct {
 	GenreConcentration      int                `json:"genre_concentration,omitempty"`
 	LibraryRecencyBreakdown []RankedItem       `json:"library_recency_breakdown,omitempty"`
 	RecentAdditionsRatio    int                `json:"recent_additions_ratio,omitempty"`
+	SessionCount            int                `json:"session_count,omitempty"`
+	AvgSessionMins          int                `json:"avg_session_mins,omitempty"`
+	LongestSessionMins      int                `json:"longest_session_mins,omitempty"`
+	LongestSessionDay       string             `json:"longest_session_day,omitempty"`
+	LongestSessionPart      string             `json:"longest_session_part,omitempty"`
+	DaysListened            int                `json:"days_listened,omitempty"`
+	TotalDays               int                `json:"total_days,omitempty"`
 	SourceBreakdown         []RankedItem       `json:"source_breakdown,omitempty"`
 	OriginBreakdown         []RankedItem       `json:"origin_breakdown,omitempty"`
 	PlaybackModeBreakdown   []RankedItem       `json:"playback_mode_breakdown,omitempty"`
@@ -401,6 +414,41 @@ func localLocation() *time.Location {
 	return time.FixedZone("Local", int(hours*3600))
 }
 
+func detectSessions(entries []PlayLogEntry) []ListeningSession {
+	if len(entries) == 0 {
+		return nil
+	}
+	sorted := make([]PlayLogEntry, len(entries))
+	copy(sorted, entries)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].UnixTS < sorted[j].UnixTS })
+
+	const gapThreshold = int64(30 * 60) // 30-minute gap = new session
+
+	sessionStart := sorted[0].UnixTS
+	sessionEnd := sorted[0].UnixTS + int64(sorted[0].Duration)
+	sessionPlays := 1
+	var sessions []ListeningSession
+
+	for i := 1; i < len(sorted); i++ {
+		e := sorted[i]
+		gap := e.UnixTS - sessionEnd
+		if gap <= gapThreshold {
+			newEnd := e.UnixTS + int64(e.Duration)
+			if newEnd > sessionEnd {
+				sessionEnd = newEnd
+			}
+			sessionPlays++
+		} else {
+			sessions = append(sessions, ListeningSession{StartTS: sessionStart, EndTS: sessionEnd, PlayCount: sessionPlays})
+			sessionStart = e.UnixTS
+			sessionEnd = e.UnixTS + int64(e.Duration)
+			sessionPlays = 1
+		}
+	}
+	sessions = append(sessions, ListeningSession{StartTS: sessionStart, EndTS: sessionEnd, PlayCount: sessionPlays})
+	return sessions
+}
+
 func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, periodKey string, trackGenres map[string]string, trackCreated map[string]time.Time, moodTrackSets map[string]map[string]bool, loc *time.Location) Snapshot {
 	if len(entries) == 0 {
 		return Snapshot{Period: periodKey, Summary: "No listening data for this period."}
@@ -605,6 +653,52 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, per
 	if totalKnownLibraryAge > 0 {
 		recentAdditionsRatio = recentlyAddedCount * 100 / totalKnownLibraryAge
 	}
+
+	// Session detection
+	sessions := detectSessions(entries)
+	sessionCount := len(sessions)
+	avgSessionMins := 0
+	longestSessionMins := 0
+	longestSessionDay := ""
+	longestSessionPart := ""
+	if sessionCount > 0 {
+		totalSessionSecs := int64(0)
+		for _, s := range sessions {
+			dur := s.EndTS - s.StartTS
+			if dur < 0 {
+				dur = 0
+			}
+			totalSessionSecs += dur
+			durMins := int(dur / 60)
+			if durMins > longestSessionMins {
+				longestSessionMins = durMins
+				t := time.Unix(s.StartTS, 0).In(loc)
+				longestSessionDay = dayNames[t.Weekday()]
+				h := t.Hour()
+				switch {
+				case h >= 5 && h < 12:
+					longestSessionPart = "morning"
+				case h >= 12 && h < 17:
+					longestSessionPart = "afternoon"
+				case h >= 17 && h < 22:
+					longestSessionPart = "evening"
+				default:
+					longestSessionPart = "night"
+				}
+			}
+		}
+		if sessionCount > 0 {
+			avgSessionMins = int(totalSessionSecs/60) / sessionCount
+		}
+	}
+
+	// Build day set for daysListened (reuse same logic as listeningStreak)
+	daySet := map[string]bool{}
+	for _, e := range entries {
+		daySet[time.Unix(e.UnixTS, 0).In(loc).Format("2006-01-02")] = true
+	}
+	daysListened := len(daySet)
+	totalDays := daysInPeriod(periodKey)
 	for _, e := range enhanced {
 		source := strings.TrimSpace(e.Source)
 		if source == "" {
@@ -690,6 +784,13 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, per
 		GenreConcentration:      genreConcentration,
 		LibraryRecencyBreakdown: libraryRecencyBreakdown,
 		RecentAdditionsRatio:    recentAdditionsRatio,
+		SessionCount:            sessionCount,
+		AvgSessionMins:          avgSessionMins,
+		LongestSessionMins:      longestSessionMins,
+		LongestSessionDay:       longestSessionDay,
+		LongestSessionPart:      longestSessionPart,
+		DaysListened:            daysListened,
+		TotalDays:               totalDays,
 		SourceBreakdown:         topNItems(sourceCount, 8),
 		OriginBreakdown:         topNItems(originCount, 8),
 		PlaybackModeBreakdown:   topNItems(playbackModeCount, 4),
@@ -742,6 +843,11 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, per
 		summary += " A tight rotation of favourites carried most of the period."
 	default:
 		summary += " You balanced familiar favourites with a decent spread of variety."
+	}
+	if snap.SessionCount > 1 {
+		summary += fmt.Sprintf(" Across %d sessions, you averaged %d minutes per sit-down.", snap.SessionCount, snap.AvgSessionMins)
+	} else if snap.SessionCount == 1 {
+		summary += fmt.Sprintf(" Everything happened in a single %d-minute session.", snap.LongestSessionMins)
 	}
 	snap.Summary = summary
 	return snap
@@ -1107,6 +1213,13 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 			TopGenres:               demoGenres,
 			MoodBreakdown:           demoMoods,
 			Obsession:               &ObsessionStat{TrackName: obs.track, Artist: obs.artist, PlayCount: obsCount},
+			SessionCount:            12 + seed%8,
+			AvgSessionMins:          38 + seed%20,
+			LongestSessionMins:      95 + seed%60,
+			LongestSessionDay:       peakDays[seed%len(peakDays)],
+			LongestSessionPart:      []string{"evening", "night", "afternoon"}[seed%3],
+			DaysListened:            periodDays - 2 - seed%5,
+			TotalDays:               periodDays,
 		}
 	}
 
