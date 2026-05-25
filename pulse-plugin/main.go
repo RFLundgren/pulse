@@ -31,6 +31,17 @@ type PlayLogEntry struct {
 	Username  string  `json:"u,omitempty"`
 }
 
+type EnhancedEventEntry struct {
+	SchemaVersion int    `json:"schema_version"`
+	EventID       string `json:"event_id"`
+	Timestamp     string `json:"timestamp"`
+	Username      string `json:"username"`
+	TrackID       string `json:"track_id"`
+	Source        string `json:"source"`
+	Origin        string `json:"origin"`
+	PlaybackMode  string `json:"playback_mode"`
+}
+
 // Snapshot types
 
 type RankedItem struct {
@@ -52,34 +63,47 @@ type ObsessionStat struct {
 	Date      string `json:"date,omitempty"`
 }
 
+type SourceOriginItem struct {
+	Source string `json:"source"`
+	Origin string `json:"origin"`
+	Count  int    `json:"count"`
+}
+
 type Snapshot struct {
-	Period                  string         `json:"period"`
-	TotalMins               int            `json:"total_minutes"`
-	TotalPlays              int            `json:"total_plays"`
-	UniqueArtists           int            `json:"unique_artists"`
-	UniqueTracks            int            `json:"unique_tracks"`
-	UniqueAlbums            int            `json:"unique_albums,omitempty"`
-	DailyAvgMins            int            `json:"daily_avg_minutes"`
-	PeakDay                 string         `json:"peak_day,omitempty"`
-	TimeOfDay               string         `json:"time_of_day,omitempty"`
-	ListeningStreak         int            `json:"listening_streak,omitempty"`
-	WeekdayWeekendBreakdown []RankedItem   `json:"weekday_weekend_breakdown,omitempty"`
-	DaypartBreakdown        []RankedItem   `json:"daypart_breakdown,omitempty"`
-	HourlyBreakdown         []RankedItem   `json:"hourly_breakdown,omitempty"`
-	VarietyScore            int            `json:"variety_score,omitempty"`
-	RepeatRatio             int            `json:"repeat_ratio,omitempty"`
-	ArtistConcentration     int            `json:"artist_concentration,omitempty"`
-	AlbumConcentration      int            `json:"album_concentration,omitempty"`
-	GenreConcentration      int            `json:"genre_concentration,omitempty"`
-	LibraryRecencyBreakdown []RankedItem   `json:"library_recency_breakdown,omitempty"`
-	RecentAdditionsRatio    int            `json:"recent_additions_ratio,omitempty"`
-	Summary                 string         `json:"summary"`
-	TopArtists              []RankedItem   `json:"top_artists"`
-	TopTracks               []RankedTrack  `json:"top_tracks,omitempty"`
-	TopAlbums               []RankedItem   `json:"top_albums,omitempty"`
-	TopGenres               []RankedItem   `json:"top_genres,omitempty"`
-	MoodBreakdown           []RankedItem   `json:"mood_breakdown,omitempty"`
-	Obsession               *ObsessionStat `json:"obsession,omitempty"`
+	Period                  string             `json:"period"`
+	TotalMins               int                `json:"total_minutes"`
+	TotalPlays              int                `json:"total_plays"`
+	UniqueArtists           int                `json:"unique_artists"`
+	UniqueTracks            int                `json:"unique_tracks"`
+	UniqueAlbums            int                `json:"unique_albums,omitempty"`
+	DailyAvgMins            int                `json:"daily_avg_minutes"`
+	PeakDay                 string             `json:"peak_day,omitempty"`
+	TimeOfDay               string             `json:"time_of_day,omitempty"`
+	ListeningStreak         int                `json:"listening_streak,omitempty"`
+	WeekdayWeekendBreakdown []RankedItem       `json:"weekday_weekend_breakdown,omitempty"`
+	DaypartBreakdown        []RankedItem       `json:"daypart_breakdown,omitempty"`
+	HourlyBreakdown         []RankedItem       `json:"hourly_breakdown,omitempty"`
+	VarietyScore            int                `json:"variety_score,omitempty"`
+	RepeatRatio             int                `json:"repeat_ratio,omitempty"`
+	ArtistConcentration     int                `json:"artist_concentration,omitempty"`
+	AlbumConcentration      int                `json:"album_concentration,omitempty"`
+	GenreConcentration      int                `json:"genre_concentration,omitempty"`
+	LibraryRecencyBreakdown []RankedItem       `json:"library_recency_breakdown,omitempty"`
+	RecentAdditionsRatio    int                `json:"recent_additions_ratio,omitempty"`
+	SourceBreakdown         []RankedItem       `json:"source_breakdown,omitempty"`
+	OriginBreakdown         []RankedItem       `json:"origin_breakdown,omitempty"`
+	PlaybackModeBreakdown   []RankedItem       `json:"playback_mode_breakdown,omitempty"`
+	TopSource               string             `json:"top_source,omitempty"`
+	TopOrigin               string             `json:"top_origin,omitempty"`
+	TopPlaybackMode         string             `json:"top_playback_mode,omitempty"`
+	SourceOriginMatrix      []SourceOriginItem `json:"source_origin_matrix,omitempty"`
+	Summary                 string             `json:"summary"`
+	TopArtists              []RankedItem       `json:"top_artists"`
+	TopTracks               []RankedTrack      `json:"top_tracks,omitempty"`
+	TopAlbums               []RankedItem       `json:"top_albums,omitempty"`
+	TopGenres               []RankedItem       `json:"top_genres,omitempty"`
+	MoodBreakdown           []RankedItem       `json:"mood_breakdown,omitempty"`
+	Obsession               *ObsessionStat     `json:"obsession,omitempty"`
 }
 
 type PulsePayload struct {
@@ -87,6 +111,30 @@ type PulsePayload struct {
 	Monthly map[string]Snapshot `json:"monthly,omitempty"`
 	Yearly  map[string]Snapshot `json:"yearly,omitempty"`
 }
+
+var (
+	validEnhancedSources = map[string]bool{
+		"android_phone":   true,
+		"android_tablet":  true,
+		"android_auto":    true,
+		"android_tv":      true,
+		"windows_desktop": true,
+		"unknown":         true,
+	}
+	validEnhancedOrigins = map[string]bool{
+		"album":     true,
+		"playlist":  true,
+		"smart_mix": true,
+		"queue":     true,
+		"search":    true,
+		"unknown":   true,
+	}
+	validEnhancedPlaybackModes = map[string]bool{
+		"streamed":   true,
+		"downloaded": true,
+		"unknown":    true,
+	}
+)
 
 // KV helpers
 
@@ -99,14 +147,56 @@ func kvSet(key string, data []byte) {
 	host.KVStoreSet(key, data) //nolint
 }
 
+func normalizeEnhancedValue(raw string, valid map[string]bool) string {
+	value := strings.TrimSpace(strings.ToLower(raw))
+	if value == "" {
+		return "unknown"
+	}
+	if valid[value] {
+		return value
+	}
+	return "unknown"
+}
+
+func normalizeEnhancedEvent(e EnhancedEventEntry) (EnhancedEventEntry, bool) {
+	if e.SchemaVersion != 1 {
+		return EnhancedEventEntry{}, false
+	}
+	if strings.TrimSpace(e.EventID) == "" || strings.TrimSpace(e.Timestamp) == "" || strings.TrimSpace(e.Username) == "" || strings.TrimSpace(e.TrackID) == "" {
+		return EnhancedEventEntry{}, false
+	}
+	ts, ok := parseSubsonicTimestamp(e.Timestamp)
+	if !ok {
+		return EnhancedEventEntry{}, false
+	}
+	e.EventID = strings.TrimSpace(e.EventID)
+	e.Timestamp = ts.UTC().Format(time.RFC3339)
+	e.Username = strings.TrimSpace(e.Username)
+	e.TrackID = strings.TrimSpace(e.TrackID)
+	e.Source = normalizeEnhancedValue(e.Source, validEnhancedSources)
+	e.Origin = normalizeEnhancedValue(e.Origin, validEnhancedOrigins)
+	e.PlaybackMode = normalizeEnhancedValue(e.PlaybackMode, validEnhancedPlaybackModes)
+	return e, true
+}
+
 // Play log storage
 
 func logKeyPrefix(username string) string {
 	return "pulse:log:" + username + ":"
 }
 
+func enhancedKeyPrefix(username string) string {
+	return "pulse:enhanced:" + username + ":"
+}
+
 func writePlayLog(username string, entry PlayLogEntry) {
 	key := logKeyPrefix(username) + time.Unix(entry.UnixTS, 0).UTC().Format(time.RFC3339)
+	data, _ := json.Marshal(entry)
+	kvSet(key, data)
+}
+
+func writeEnhancedEvent(username string, entry EnhancedEventEntry) {
+	key := enhancedKeyPrefix(username) + entry.EventID
 	data, _ := json.Marshal(entry)
 	kvSet(key, data)
 }
@@ -141,11 +231,60 @@ func loadPlayLogs(username string, since time.Time) []PlayLogEntry {
 	return entries
 }
 
+func loadEnhancedEvents(username string, since time.Time) []EnhancedEventEntry {
+	prefix := enhancedKeyPrefix(username)
+	keys, err := host.KVStoreList(prefix)
+	if err != nil || len(keys) == 0 {
+		return nil
+	}
+	valMap, err := host.KVStoreGetMany(keys)
+	if err != nil {
+		return nil
+	}
+	sinceUTC := since.UTC()
+	seenEventIDs := map[string]bool{}
+	var entries []EnhancedEventEntry
+	for _, data := range valMap {
+		var e EnhancedEventEntry
+		if json.Unmarshal(data, &e) != nil {
+			continue
+		}
+		normalized, ok := normalizeEnhancedEvent(e)
+		if !ok {
+			continue
+		}
+		if seenEventIDs[normalized.EventID] {
+			continue
+		}
+		ts, ok := parseSubsonicTimestamp(normalized.Timestamp)
+		if !ok || ts.Before(sinceUTC) {
+			continue
+		}
+		seenEventIDs[normalized.EventID] = true
+		entries = append(entries, normalized)
+	}
+	return entries
+}
+
 func filterByPeriod(entries []PlayLogEntry, start, end time.Time) []PlayLogEntry {
 	s, e := start.Unix(), end.Unix()
 	var out []PlayLogEntry
 	for _, en := range entries {
 		if en.UnixTS >= s && en.UnixTS < e {
+			out = append(out, en)
+		}
+	}
+	return out
+}
+
+func filterEnhancedByPeriod(entries []EnhancedEventEntry, start, end time.Time) []EnhancedEventEntry {
+	var out []EnhancedEventEntry
+	for _, en := range entries {
+		ts, ok := parseSubsonicTimestamp(en.Timestamp)
+		if !ok {
+			continue
+		}
+		if !ts.Before(start) && ts.Before(end) {
 			out = append(out, en)
 		}
 	}
@@ -262,7 +401,7 @@ func localLocation() *time.Location {
 	return time.FixedZone("Local", int(hours*3600))
 }
 
-func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[string]string, trackCreated map[string]time.Time, moodTrackSets map[string]map[string]bool, loc *time.Location) Snapshot {
+func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, periodKey string, trackGenres map[string]string, trackCreated map[string]time.Time, moodTrackSets map[string]map[string]bool, loc *time.Location) Snapshot {
 	if len(entries) == 0 {
 		return Snapshot{Period: periodKey, Summary: "No listening data for this period."}
 	}
@@ -271,6 +410,10 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 	albumCount := map[string]int{}
 	genreCount := map[string]int{}
 	moodCount := map[string]int{}
+	sourceCount := map[string]int{}
+	originCount := map[string]int{}
+	playbackModeCount := map[string]int{}
+	sourceOriginCount := map[string]int{}
 	type tk struct{ name, artist string }
 	trackCount := map[tk]int{}
 	totalSecs := float64(0)
@@ -350,6 +493,29 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 				break
 			}
 			out = append(out, RankedItem{Name: p.k, Count: p.v})
+		}
+		return out
+	}
+	topNSourceOrigin := func(m map[string]int, n int) []SourceOriginItem {
+		type kv struct {
+			k string
+			v int
+		}
+		var pairs []kv
+		for k, v := range m {
+			pairs = append(pairs, kv{k, v})
+		}
+		sort.Slice(pairs, func(i, j int) bool { return pairs[i].v > pairs[j].v })
+		var out []SourceOriginItem
+		for i, p := range pairs {
+			if i >= n {
+				break
+			}
+			parts := strings.SplitN(p.k, "|", 2)
+			if len(parts) != 2 {
+				continue
+			}
+			out = append(out, SourceOriginItem{Source: parts[0], Origin: parts[1], Count: p.v})
 		}
 		return out
 	}
@@ -439,6 +605,24 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 	if totalKnownLibraryAge > 0 {
 		recentAdditionsRatio = recentlyAddedCount * 100 / totalKnownLibraryAge
 	}
+	for _, e := range enhanced {
+		source := strings.TrimSpace(e.Source)
+		if source == "" {
+			source = "unknown"
+		}
+		origin := strings.TrimSpace(e.Origin)
+		if origin == "" {
+			origin = "unknown"
+		}
+		playbackMode := strings.TrimSpace(e.PlaybackMode)
+		if playbackMode == "" {
+			playbackMode = "unknown"
+		}
+		sourceCount[source]++
+		originCount[origin]++
+		playbackModeCount[playbackMode]++
+		sourceOriginCount[source+"|"+origin]++
+	}
 
 	totalMins := int(totalSecs / 60)
 	periodDays := daysInPeriod(periodKey)
@@ -506,11 +690,24 @@ func generateSnapshot(entries []PlayLogEntry, periodKey string, trackGenres map[
 		GenreConcentration:      genreConcentration,
 		LibraryRecencyBreakdown: libraryRecencyBreakdown,
 		RecentAdditionsRatio:    recentAdditionsRatio,
+		SourceBreakdown:         topNItems(sourceCount, 8),
+		OriginBreakdown:         topNItems(originCount, 8),
+		PlaybackModeBreakdown:   topNItems(playbackModeCount, 4),
+		SourceOriginMatrix:      topNSourceOrigin(sourceOriginCount, 8),
 		TopArtists:              topNItems(artistCount, 5),
 		TopTracks:               topTracks,
 		TopAlbums:               topNItems(albumCount, 5),
 		TopGenres:               topNItems(genreCount, 5),
 		MoodBreakdown:           topNItems(moodCount, 9),
+	}
+	if len(snap.SourceBreakdown) > 0 {
+		snap.TopSource = snap.SourceBreakdown[0].Name
+	}
+	if len(snap.OriginBreakdown) > 0 {
+		snap.TopOrigin = snap.OriginBreakdown[0].Name
+	}
+	if len(snap.PlaybackModeBreakdown) > 0 {
+		snap.TopPlaybackMode = snap.PlaybackModeBreakdown[0].Name
 	}
 
 	summary := fmt.Sprintf("You listened to %d minutes of music.", snap.TotalMins)
@@ -573,6 +770,81 @@ func subsonicCall(endpoint, adminUser string) (string, error) {
 		}
 	}
 	return host.SubsonicAPICall(uri)
+}
+
+func configString(key, def string) string {
+	v, ok := pdk.GetConfig(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return def
+	}
+	return strings.TrimSpace(v)
+}
+
+func configInt32(key string, def int32) int32 {
+	v, ok := pdk.GetConfig(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return def
+	}
+	parsed, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
+		return def
+	}
+	return int32(parsed)
+}
+
+type enhancedBridgeBatch struct {
+	SchemaVersion int                  `json:"schema_version"`
+	Events        []EnhancedEventEntry `json:"events"`
+}
+
+func fetchEnhancedEventsFromBridge(username string, since time.Time) []EnhancedEventEntry {
+	baseURL := strings.TrimRight(configString("enhanced_bridge_url", ""), "/")
+	if baseURL == "" {
+		return nil
+	}
+	bridgeToken := configString("enhanced_bridge_token", "")
+	timeoutMs := configInt32("enhanced_bridge_timeout_ms", 5000)
+	uri := baseURL + "/api/v1/pulse/enhanced-events?username=" + url.QueryEscape(username) + "&since=" + url.QueryEscape(since.UTC().Format(time.RFC3339))
+	headers := map[string]string{
+		"Accept": "application/json",
+	}
+	if bridgeToken != "" {
+		headers["Authorization"] = "Bearer " + bridgeToken
+	}
+	resp, err := host.HTTPSend(host.HTTPRequest{
+		Method:    "GET",
+		URL:       uri,
+		Headers:   headers,
+		TimeoutMs: timeoutMs,
+	})
+	if err != nil {
+		pdk.Log(pdk.LogWarn, "Pulse: enhanced bridge fetch failed: "+err.Error())
+		return nil
+	}
+	if resp == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp != nil {
+			pdk.Log(pdk.LogWarn, fmt.Sprintf("Pulse: enhanced bridge fetch returned status %d", resp.StatusCode))
+		}
+		return nil
+	}
+	var payload enhancedBridgeBatch
+	if err := json.Unmarshal(resp.Body, &payload); err != nil {
+		pdk.Log(pdk.LogWarn, "Pulse: enhanced bridge payload parse failed: "+err.Error())
+		return nil
+	}
+	var accepted []EnhancedEventEntry
+	for _, event := range payload.Events {
+		normalized, ok := normalizeEnhancedEvent(event)
+		if !ok || normalized.Username != username {
+			continue
+		}
+		writeEnhancedEvent(username, normalized)
+		accepted = append(accepted, normalized)
+	}
+	if len(accepted) > 0 {
+		pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: fetched %d enhanced events from bridge for user=%q", len(accepted), username))
+	}
+	return accepted
 }
 
 func fetchArtistImage(artistID, adminUser string) string {
@@ -972,7 +1244,8 @@ func runUpdate() {
 
 	if configBool("clear_logs", false) {
 		n, _ := host.KVStoreDeleteByPrefix("pulse:log:")
-		host.KVStoreDelete("pulse:playlist_id") //nolint
+		host.KVStoreDeleteByPrefix("pulse:enhanced:") //nolint
+		host.KVStoreDelete("pulse:playlist_id")       //nolint
 		pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: cleared %d play log entries", n))
 	}
 
@@ -1021,12 +1294,17 @@ func runUpdate() {
 
 	// Phase 1: load all entries and build lookup maps.
 	allEntries := map[string][]PlayLogEntry{}
+	allEnhanced := map[string][]EnhancedEventEntry{}
 	artistIDs := map[string]string{}
 	uniqueTrackIDs := map[string]bool{}
+	enhancedSince := nowT.AddDate(-lookbackYears, 0, 0)
 
 	for username := range usernames {
-		entries := loadPlayLogs(username, nowT.AddDate(-lookbackYears, 0, 0))
+		fetchEnhancedEventsFromBridge(username, enhancedSince)
+		entries := loadPlayLogs(username, enhancedSince)
+		enhanced := loadEnhancedEvents(username, enhancedSince)
 		allEntries[username] = entries
+		allEnhanced[username] = enhanced
 		for _, e := range entries {
 			if e.ArtistID != "" && e.Artist != "" {
 				artistIDs[e.Artist] = e.ArtistID
@@ -1058,15 +1336,16 @@ func runUpdate() {
 	// Phase 3: generate snapshots.
 	loc := localLocation()
 	for username, entries := range allEntries {
-		_ = username
+		enhanced := allEnhanced[username]
 		for i := 0; i < weeklyCount; i++ {
 			ws := weekStart(nowT.AddDate(0, 0, -i*7))
 			we := ws.AddDate(0, 0, 7)
 			year, week := ws.ISOWeek()
 			key := fmt.Sprintf("%d-W%02d", year, week)
 			pe := filterByPeriod(entries, ws, we)
+			xe := filterEnhancedByPeriod(enhanced, ws, we)
 			if len(pe) > 0 {
-				payload.Weekly[key] = generateSnapshot(pe, key, trackGenres, trackCreated, moodTrackSets, loc)
+				payload.Weekly[key] = generateSnapshot(pe, xe, key, trackGenres, trackCreated, moodTrackSets, loc)
 			}
 		}
 
@@ -1076,8 +1355,9 @@ func runUpdate() {
 			end := start.AddDate(0, 1, 0)
 			key := start.Format("2006-01")
 			pe := filterByPeriod(entries, start, end)
+			xe := filterEnhancedByPeriod(enhanced, start, end)
 			if len(pe) > 0 {
-				payload.Monthly[key] = generateSnapshot(pe, key, trackGenres, trackCreated, moodTrackSets, loc)
+				payload.Monthly[key] = generateSnapshot(pe, xe, key, trackGenres, trackCreated, moodTrackSets, loc)
 			}
 		}
 
@@ -1087,8 +1367,9 @@ func runUpdate() {
 			end := start.AddDate(1, 0, 0)
 			key := start.Format("2006")
 			pe := filterByPeriod(entries, start, end)
+			xe := filterEnhancedByPeriod(enhanced, start, end)
 			if len(pe) > 0 {
-				payload.Yearly[key] = generateSnapshot(pe, key, trackGenres, trackCreated, moodTrackSets, loc)
+				payload.Yearly[key] = generateSnapshot(pe, xe, key, trackGenres, trackCreated, moodTrackSets, loc)
 			}
 		}
 	}
