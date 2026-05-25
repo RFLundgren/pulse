@@ -48,7 +48,7 @@
           "title": "Clear Play History",
           "description": "Delete all stored play logs on the next scheduler run. Turn off again after clearing.",
           "default": false
-        },
+        }
       }
     },
     "uiSchema": {
@@ -96,7 +96,7 @@
               "scope": "#/properties/clear_logs"
             }
           ]
-        },
+        }
       ]
     }
   },
