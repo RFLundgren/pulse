@@ -1,0 +1,9 @@
+# Build artefacts
+pulse-plugin/*.zip
+pulse-plugin/*.exe
+
+# Local bridge server (abandoned experiment — kept for reference)
+pulse-bridge/
+
+# Local planning docs
+cirque-master-roadmap.md
