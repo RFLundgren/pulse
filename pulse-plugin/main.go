@@ -40,6 +40,7 @@ type PodcastLogEntry struct {
 	ChannelTitle string  `json:"ct"`
 	Duration     float32 `json:"d,omitempty"`
 	Username     string  `json:"u,omitempty"`
+	PlayerName   string  `json:"pn,omitempty"`
 }
 
 type EnhancedEventEntry struct {
@@ -139,6 +140,7 @@ type Snapshot struct {
 	AITagBreakdown          []RankedItem         `json:"ai_tag_breakdown,omitempty"`
 	MyTagBreakdown          []RankedItem         `json:"my_tag_breakdown,omitempty"`
 	PodcastByDaypart        []RankedItem         `json:"podcast_by_daypart,omitempty"`
+	PodcastByPlayer         []RankedItem         `json:"podcast_by_player,omitempty"`
 	MoodByDaypart           []GroupedRankedItems `json:"mood_by_daypart,omitempty"`
 	AITagByDaypart          []GroupedRankedItems `json:"ai_tag_by_daypart,omitempty"`
 	MyTagByDaypart          []GroupedRankedItems `json:"my_tag_by_daypart,omitempty"`
@@ -978,6 +980,7 @@ func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry) {
 	}
 	channelCount := map[string]int{}
 	dpCount := map[int]int{}
+	playerCount := map[string]int{}
 	totalSecs := float32(0)
 	for _, p := range podcasts {
 		if p.ChannelTitle != "" {
@@ -988,6 +991,9 @@ func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry) {
 		totalSecs += p.Duration
 		h := int((p.UnixTS % 86400) / 3600)
 		dpCount[hourToDaypart(h)]++
+		if p.PlayerName != "" {
+			playerCount[p.PlayerName]++
+		}
 	}
 	type kv struct {
 		k string
@@ -1011,10 +1017,26 @@ func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry) {
 			podcastByDaypart = append(podcastByDaypart, RankedItem{Name: daypartNames[dp], Count: c})
 		}
 	}
+	var podcastByPlayer []RankedItem
+	if len(playerCount) > 0 {
+		type kv struct {
+			k string
+			v int
+		}
+		var pp []kv
+		for k, v := range playerCount {
+			pp = append(pp, kv{k, v})
+		}
+		sort.Slice(pp, func(i, j int) bool { return pp[i].v > pp[j].v })
+		for _, p := range pp {
+			podcastByPlayer = append(podcastByPlayer, RankedItem{Name: p.k, Count: p.v})
+		}
+	}
 	snap.PodcastEpisodes = len(podcasts)
 	snap.PodcastMins = int(totalSecs / 60)
 	snap.TopPodcastChannels = topChannels
 	snap.PodcastByDaypart = podcastByDaypart
+	snap.PodcastByPlayer = podcastByPlayer
 }
 
 const (
@@ -1821,6 +1843,7 @@ func (p *pulsePlugin) OnPodcastPlayed(req podcast_scrobbler.PodcastPlayedRequest
 		ChannelID:    req.Episode.ChannelID,
 		ChannelTitle: req.Episode.ChannelTitle,
 		Duration:     req.Episode.Duration,
+		PlayerName:   req.PlayerName,
 		Username:     req.Username,
 	})
 	return nil
