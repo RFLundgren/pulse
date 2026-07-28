@@ -55,6 +55,11 @@ type EnhancedEventEntry struct {
 
 // Snapshot types
 
+type GroupedRankedItems struct {
+	Group string       `json:"group"`
+	Items []RankedItem `json:"items,omitempty"`
+}
+
 type RankedItem struct {
 	Name     string `json:"name"`
 	Count    int    `json:"count"`
@@ -131,8 +136,12 @@ type Snapshot struct {
 	PodcastEpisodes         int                `json:"podcast_episodes,omitempty"`
 	PodcastMins             int                `json:"podcast_mins,omitempty"`
 	TopPodcastChannels      []RankedItem       `json:"top_podcast_channels,omitempty"`
-	AITagBreakdown          []RankedItem       `json:"ai_tag_breakdown,omitempty"`
-	MyTagBreakdown          []RankedItem       `json:"my_tag_breakdown,omitempty"`
+	AITagBreakdown          []RankedItem         `json:"ai_tag_breakdown,omitempty"`
+	MyTagBreakdown          []RankedItem         `json:"my_tag_breakdown,omitempty"`
+	PodcastByDaypart        []RankedItem         `json:"podcast_by_daypart,omitempty"`
+	MoodByDaypart           []GroupedRankedItems `json:"mood_by_daypart,omitempty"`
+	AITagByDaypart          []GroupedRankedItems `json:"ai_tag_by_daypart,omitempty"`
+	MyTagByDaypart          []GroupedRankedItems `json:"my_tag_by_daypart,omitempty"`
 }
 
 type PulsePayload struct {
@@ -533,6 +542,9 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 	moodCount := map[string]int{}
 	aiTagCount := map[string]int{}
 	myTagCount := map[string]int{}
+	moodByDaypart := map[int]map[string]int{}
+	aiTagByDaypart := map[int]map[string]int{}
+	myTagByDaypart := map[int]map[string]int{}
 	sourceCount := map[string]int{}
 	originCount := map[string]int{}
 	playbackModeCount := map[string]int{}
@@ -578,6 +590,33 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 				myTagCount[tag]++
 			}
 		}
+		t := time.Unix(e.UnixTS, 0).In(loc)
+		h := t.Hour()
+		dp := hourToDaypart(h)
+		for mood, trackSet := range moodTrackSets {
+			if trackSet[e.TrackID] {
+				if moodByDaypart[dp] == nil {
+					moodByDaypart[dp] = map[string]int{}
+				}
+				moodByDaypart[dp][mood]++
+			}
+		}
+		for tag, trackSet := range aiTagTrackSets {
+			if trackSet[e.TrackID] {
+				if aiTagByDaypart[dp] == nil {
+					aiTagByDaypart[dp] = map[string]int{}
+				}
+				aiTagByDaypart[dp][tag]++
+			}
+		}
+		for tag, trackSet := range myTagTrackSets {
+			if trackSet[e.TrackID] {
+				if myTagByDaypart[dp] == nil {
+					myTagByDaypart[dp] = map[string]int{}
+				}
+				myTagByDaypart[dp][tag]++
+			}
+		}
 		totalSecs += float64(e.Duration)
 		if createdAt, ok := trackCreated[e.TrackID]; ok && !createdAt.IsZero() {
 			if !createdAt.Before(cutoff) {
@@ -587,27 +626,16 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 			}
 		}
 
-		t := time.Unix(e.UnixTS, 0).In(loc)
 		dayOfWeekCount[t.Weekday()]++
 		if t.Weekday() == time.Saturday || t.Weekday() == time.Sunday {
 			weekendCount++
 		} else {
 			weekdayCount++
 		}
-		h := t.Hour()
 		if h >= 0 && h < len(hourlyCount) {
 			hourlyCount[h]++
 		}
-		switch {
-		case h >= 5 && h < 12:
-			timeOfDayCount[0]++
-		case h >= 12 && h < 17:
-			timeOfDayCount[1]++
-		case h >= 17 && h < 22:
-			timeOfDayCount[2]++
-		default:
-			timeOfDayCount[3]++
-		}
+		timeOfDayCount[dp]++
 	}
 
 	topNItems := func(m map[string]int, n int) []RankedItem {
@@ -887,6 +915,9 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 		MoodBreakdown:           topNItems(moodCount, 9),
 		AITagBreakdown:          topNItems(aiTagCount, 15),
 		MyTagBreakdown:          topNItems(myTagCount, 10),
+		MoodByDaypart:           buildGroupedItems(moodByDaypart, 5),
+		AITagByDaypart:          buildGroupedItems(aiTagByDaypart, 5),
+		MyTagByDaypart:          buildGroupedItems(myTagByDaypart, 5),
 	}
 	if len(snap.SourceBreakdown) > 0 {
 		snap.TopSource = snap.SourceBreakdown[0].Name
@@ -946,6 +977,7 @@ func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry) {
 		return
 	}
 	channelCount := map[string]int{}
+	dpCount := map[int]int{}
 	totalSecs := float32(0)
 	for _, p := range podcasts {
 		if p.ChannelTitle != "" {
@@ -954,6 +986,8 @@ func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry) {
 			channelCount[p.ChannelID]++
 		}
 		totalSecs += p.Duration
+		h := int((p.UnixTS % 86400) / 3600)
+		dpCount[hourToDaypart(h)]++
 	}
 	type kv struct {
 		k string
@@ -971,9 +1005,16 @@ func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry) {
 		}
 		topChannels = append(topChannels, RankedItem{Name: p.k, Count: p.v})
 	}
+	var podcastByDaypart []RankedItem
+	for dp := 0; dp < 4; dp++ {
+		if c := dpCount[dp]; c > 0 {
+			podcastByDaypart = append(podcastByDaypart, RankedItem{Name: daypartNames[dp], Count: c})
+		}
+	}
 	snap.PodcastEpisodes = len(podcasts)
 	snap.PodcastMins = int(totalSecs / 60)
 	snap.TopPodcastChannels = topChannels
+	snap.PodcastByDaypart = podcastByDaypart
 }
 
 const (
@@ -1458,6 +1499,51 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 	}
 
 	return p
+}
+
+var daypartNames = [4]string{"Morning", "Afternoon", "Evening", "Night"}
+
+func hourToDaypart(h int) int {
+	switch {
+	case h >= 5 && h < 12:
+		return 0
+	case h >= 12 && h < 17:
+		return 1
+	case h >= 17 && h < 22:
+		return 2
+	default:
+		return 3
+	}
+}
+
+// buildGroupedItems converts a daypart→name→count map to sorted GroupedRankedItems.
+// Groups appear in fixed daypart order; items within each group are sorted by count desc, capped at topN.
+func buildGroupedItems(byDaypart map[int]map[string]int, topN int) []GroupedRankedItems {
+	var out []GroupedRankedItems
+	for dp := 0; dp < 4; dp++ {
+		counts := byDaypart[dp]
+		if len(counts) == 0 {
+			continue
+		}
+		type kv struct {
+			k string
+			v int
+		}
+		var pairs []kv
+		for k, v := range counts {
+			pairs = append(pairs, kv{k, v})
+		}
+		sort.Slice(pairs, func(i, j int) bool { return pairs[i].v > pairs[j].v })
+		var items []RankedItem
+		for i, p := range pairs {
+			if i >= topN {
+				break
+			}
+			items = append(items, RankedItem{Name: p.k, Count: p.v})
+		}
+		out = append(out, GroupedRankedItems{Group: daypartNames[dp], Items: items})
+	}
+	return out
 }
 
 // weekStart returns the Monday of the ISO week containing t.
