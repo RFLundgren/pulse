@@ -1165,10 +1165,36 @@ func fetchTrackMetadata(trackID, adminUser string) (string, time.Time) {
 	return genre, created
 }
 
-// moodPlaylistNames' are the exact playlist names (case-insensitive) Pulse looks for.
+// moodPlaylistNames are exact playlist names (case-insensitive) Pulse looks for.
+// Playlists whose names start with "AI " are also matched automatically,
+// with the "AI " prefix and optional " Mix" suffix stripped to form the label.
 var moodPlaylistNames = []string{
 	"Happy", "Chill", "Energetic", "Melancholy",
 	"Party", "Aggressive", "Study", "Workout", "Sleep",
+}
+
+// moodLabelFromPlaylist returns the mood label for a playlist name, or "" if
+// the playlist should not be treated as a mood playlist.
+func moodLabelFromPlaylist(name string) string {
+	// Exact match against the hardcoded list.
+	for _, mood := range moodPlaylistNames {
+		if strings.EqualFold(name, mood) {
+			return mood
+		}
+	}
+	// "AI <Label>" or "AI <Label> Mix" — pick up all AI-generated mood playlists.
+	upper := strings.ToUpper(name)
+	if strings.HasPrefix(upper, "AI ") {
+		label := name[3:] // strip "AI "
+		if i := strings.LastIndex(strings.ToUpper(label), " MIX"); i >= 0 && i == len(label)-4 {
+			label = label[:i]
+		}
+		label = strings.TrimSpace(label)
+		if label != "" {
+			return label
+		}
+	}
+	return ""
 }
 
 func fetchPlaylistTrackIDs(playlistID, adminUser string) map[string]bool {
@@ -1217,12 +1243,9 @@ func fetchMoodTrackSets(adminUser string) map[string]map[string]bool {
 	}
 	result := map[string]map[string]bool{}
 	for _, pl := range resp.SR.Playlists.Playlist {
-		for _, mood := range moodPlaylistNames {
-			if strings.EqualFold(pl.Name, mood) {
-				if ids := fetchPlaylistTrackIDs(pl.ID, adminUser); len(ids) > 0 {
-					result[mood] = ids
-				}
-				break
+		if label := moodLabelFromPlaylist(pl.Name); label != "" {
+			if ids := fetchPlaylistTrackIDs(pl.ID, adminUser); len(ids) > 0 {
+				result[label] = ids
 			}
 		}
 	}
