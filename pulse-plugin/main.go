@@ -131,6 +131,8 @@ type Snapshot struct {
 	PodcastEpisodes         int                `json:"podcast_episodes,omitempty"`
 	PodcastMins             int                `json:"podcast_mins,omitempty"`
 	TopPodcastChannels      []RankedItem       `json:"top_podcast_channels,omitempty"`
+	AITagBreakdown          []RankedItem       `json:"ai_tag_breakdown,omitempty"`
+	MyTagBreakdown          []RankedItem       `json:"my_tag_breakdown,omitempty"`
 }
 
 type PulsePayload struct {
@@ -515,7 +517,7 @@ func detectSessions(entries []PlayLogEntry) []ListeningSession {
 	return sessions
 }
 
-func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, podcasts []PodcastLogEntry, periodKey string, trackGenres map[string]string, trackCreated map[string]time.Time, moodTrackSets map[string]map[string]bool, loc *time.Location) Snapshot {
+func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, podcasts []PodcastLogEntry, periodKey string, trackGenres map[string]string, trackCreated map[string]time.Time, moodTrackSets map[string]map[string]bool, aiTagTrackSets map[string]map[string]bool, myTagTrackSets map[string]map[string]bool, loc *time.Location) Snapshot {
 	if len(entries) == 0 && len(podcasts) == 0 {
 		return Snapshot{Period: periodKey, Summary: "No listening data for this period."}
 	}
@@ -529,6 +531,8 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 	albumCount := map[string]int{}
 	genreCount := map[string]int{}
 	moodCount := map[string]int{}
+	aiTagCount := map[string]int{}
+	myTagCount := map[string]int{}
 	sourceCount := map[string]int{}
 	originCount := map[string]int{}
 	playbackModeCount := map[string]int{}
@@ -562,6 +566,16 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 		for mood, trackSet := range moodTrackSets {
 			if trackSet[e.TrackID] {
 				moodCount[mood]++
+			}
+		}
+		for tag, trackSet := range aiTagTrackSets {
+			if trackSet[e.TrackID] {
+				aiTagCount[tag]++
+			}
+		}
+		for tag, trackSet := range myTagTrackSets {
+			if trackSet[e.TrackID] {
+				myTagCount[tag]++
 			}
 		}
 		totalSecs += float64(e.Duration)
@@ -871,6 +885,8 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 		TopAlbums:               topNItems(albumCount, 5),
 		TopGenres:               topNItems(genreCount, 5),
 		MoodBreakdown:           topNItems(moodCount, 9),
+		AITagBreakdown:          topNItems(aiTagCount, 15),
+		MyTagBreakdown:          topNItems(myTagCount, 10),
 	}
 	if len(snap.SourceBreakdown) > 0 {
 		snap.TopSource = snap.SourceBreakdown[0].Name
@@ -1145,6 +1161,90 @@ func fetchMoodTrackSets(adminUser string) map[string]map[string]bool {
 				}
 				break
 			}
+		}
+	}
+	return result
+}
+
+func fetchTagTrackIDsFor(endpoint, responseKey, tagParam string, adminUser string) map[string]bool {
+	body, err := subsonicCall(endpoint+"?tag="+url.QueryEscape(tagParam), adminUser)
+	if err != nil {
+		return nil
+	}
+	var resp map[string]map[string]map[string][]struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal([]byte(body), &resp) != nil {
+		return nil
+	}
+	sr := resp["subsonic-response"]
+	if sr == nil {
+		return nil
+	}
+	section := sr[responseKey]
+	if section == nil {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, s := range section["song"] {
+		if s.ID != "" {
+			set[s.ID] = true
+		}
+	}
+	return set
+}
+
+func fetchAITagTrackSets(adminUser string) map[string]map[string]bool {
+	body, err := subsonicCall("getAllUserTags.view", adminUser)
+	if err != nil {
+		return nil
+	}
+	var resp struct {
+		SR struct {
+			UserTags struct {
+				Tag []string `json:"tag"`
+			} `json:"userTags"`
+		} `json:"subsonic-response"`
+	}
+	if json.Unmarshal([]byte(body), &resp) != nil {
+		return nil
+	}
+	tags := resp.SR.UserTags.Tag
+	if len(tags) == 0 {
+		return nil
+	}
+	result := map[string]map[string]bool{}
+	for _, tag := range tags {
+		if ids := fetchTagTrackIDsFor("getSongsByUserTag.view", "songsByUserTag", tag, adminUser); len(ids) > 0 {
+			result[tag] = ids
+		}
+	}
+	return result
+}
+
+func fetchMyTagTrackSets(username string) map[string]map[string]bool {
+	body, err := subsonicCall("getAllMyTags.view", username)
+	if err != nil {
+		return nil
+	}
+	var resp struct {
+		SR struct {
+			MyTags struct {
+				Tag []string `json:"tag"`
+			} `json:"myTags"`
+		} `json:"subsonic-response"`
+	}
+	if json.Unmarshal([]byte(body), &resp) != nil {
+		return nil
+	}
+	tags := resp.SR.MyTags.Tag
+	if len(tags) == 0 {
+		return nil
+	}
+	result := map[string]map[string]bool{}
+	for _, tag := range tags {
+		if ids := fetchTagTrackIDsFor("getSongsByMyTag.view", "songsByMyTag", tag, username); len(ids) > 0 {
+			result[tag] = ids
 		}
 	}
 	return result
@@ -1488,11 +1588,19 @@ func runUpdate() {
 	moodTrackSets := fetchMoodTrackSets(adminUser)
 	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: mood playlists found: %d", len(moodTrackSets)))
 
+	// Phase 2.6: fetch AI tag track sets (system-wide, fetched once as admin).
+	aiTagTrackSets := fetchAITagTrackSets(adminUser)
+	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: AI tags found: %d", len(aiTagTrackSets)))
+
 	// Phase 3: generate snapshots.
 	loc := localLocation()
 	for username, entries := range allEntries {
 		enhanced := allEnhanced[username]
 		podcasts := allPodcasts[username]
+
+		// My Tags are per-user.
+		myTagTrackSets := fetchMyTagTrackSets(username)
+
 		for i := 0; i < weeklyCount; i++ {
 			ws := weekStart(nowT.AddDate(0, 0, -i*7))
 			we := ws.AddDate(0, 0, 7)
@@ -1502,7 +1610,7 @@ func runUpdate() {
 			xe := filterEnhancedByPeriod(enhanced, ws, we)
 			pp := filterPodcastByPeriod(podcasts, ws, we)
 			if len(pe) > 0 || len(pp) > 0 {
-				payload.Weekly[key] = generateSnapshot(pe, xe, pp, key, trackGenres, trackCreated, moodTrackSets, loc)
+				payload.Weekly[key] = generateSnapshot(pe, xe, pp, key, trackGenres, trackCreated, moodTrackSets, aiTagTrackSets, myTagTrackSets, loc)
 			}
 		}
 
@@ -1515,7 +1623,7 @@ func runUpdate() {
 			xe := filterEnhancedByPeriod(enhanced, start, end)
 			pp := filterPodcastByPeriod(podcasts, start, end)
 			if len(pe) > 0 || len(pp) > 0 {
-				payload.Monthly[key] = generateSnapshot(pe, xe, pp, key, trackGenres, trackCreated, moodTrackSets, loc)
+				payload.Monthly[key] = generateSnapshot(pe, xe, pp, key, trackGenres, trackCreated, moodTrackSets, aiTagTrackSets, myTagTrackSets, loc)
 			}
 		}
 
@@ -1528,7 +1636,7 @@ func runUpdate() {
 			xe := filterEnhancedByPeriod(enhanced, start, end)
 			pp := filterPodcastByPeriod(podcasts, start, end)
 			if len(pe) > 0 || len(pp) > 0 {
-				payload.Yearly[key] = generateSnapshot(pe, xe, pp, key, trackGenres, trackCreated, moodTrackSets, loc)
+				payload.Yearly[key] = generateSnapshot(pe, xe, pp, key, trackGenres, trackCreated, moodTrackSets, aiTagTrackSets, myTagTrackSets, loc)
 			}
 		}
 	}
