@@ -1484,6 +1484,15 @@ func (p *pulsePlugin) Scrobble(req scrobbler.ScrobbleRequest) error {
 	return nil
 }
 
+// PlaybackReport is a real-time playback-state signal (starting/playing/
+// paused/stopped/expired, fired repeatedly as a track plays), not a
+// completed-play event - intentionally a no-op here. Pulse's play logs and
+// stats are driven entirely by Scrobble, which fires once per qualifying
+// play; counting PlaybackReport calls too would massively over-count.
+func (p *pulsePlugin) PlaybackReport(_ scrobbler.PlaybackReportRequest) error {
+	return nil
+}
+
 func (p *pulsePlugin) OnCallback(req scheduler.SchedulerCallbackRequest) error {
 	runUpdate()
 	return nil

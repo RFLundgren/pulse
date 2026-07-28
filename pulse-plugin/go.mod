@@ -2,7 +2,7 @@ module github.com/your-username/navidrome-pulse-plugin
 
 go 1.25
 
-require github.com/navidrome/navidrome/plugins/pdk/go v0.0.0-20260303204839-f03ca44a8ec4
+require github.com/navidrome/navidrome/plugins/pdk/go v0.0.0
 
 require (
 	github.com/davecgh/go-spew v1.1.1 // indirect
@@ -12,3 +12,5 @@ require (
 	github.com/stretchr/testify v1.11.1 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
+
+replace github.com/navidrome/navidrome/plugins/pdk/go => ../../navidrome-experimental/plugins/pdk/go
