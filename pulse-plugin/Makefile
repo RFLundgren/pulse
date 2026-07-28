@@ -11,7 +11,7 @@ all: build package
 
 build:
 	@echo "Building Wasm module..."
-	GOOS=wasip1 GOARCH=wasm go build -o $(WASM_FILE) .
+	tinygo build -o $(WASM_FILE) -target wasip1 -buildmode=c-shared .
 
 package: build
 	@echo "Packaging into $(NDP_FILE)..."
