@@ -14,6 +14,7 @@ import (
 	"github.com/navidrome/navidrome/plugins/pdk/go/host"
 	"github.com/navidrome/navidrome/plugins/pdk/go/lifecycle"
 	"github.com/navidrome/navidrome/plugins/pdk/go/pdk"
+	"github.com/navidrome/navidrome/plugins/pdk/go/podcast_scrobbler"
 	"github.com/navidrome/navidrome/plugins/pdk/go/scheduler"
 	"github.com/navidrome/navidrome/plugins/pdk/go/scrobbler"
 )
@@ -29,6 +30,16 @@ type PlayLogEntry struct {
 	Album     string  `json:"al,omitempty"`
 	Duration  float32 `json:"d"`
 	Username  string  `json:"u,omitempty"`
+}
+
+type PodcastLogEntry struct {
+	UnixTS       int64   `json:"ts"`
+	EpisodeID    string  `json:"eid"`
+	EpisodeTitle string  `json:"et"`
+	ChannelID    string  `json:"cid"`
+	ChannelTitle string  `json:"ct"`
+	Duration     float32 `json:"d,omitempty"`
+	Username     string  `json:"u,omitempty"`
 }
 
 type EnhancedEventEntry struct {
@@ -117,6 +128,9 @@ type Snapshot struct {
 	TopGenres               []RankedItem       `json:"top_genres,omitempty"`
 	MoodBreakdown           []RankedItem       `json:"mood_breakdown,omitempty"`
 	Obsession               *ObsessionStat     `json:"obsession,omitempty"`
+	PodcastEpisodes         int                `json:"podcast_episodes,omitempty"`
+	PodcastMins             int                `json:"podcast_mins,omitempty"`
+	TopPodcastChannels      []RankedItem       `json:"top_podcast_channels,omitempty"`
 }
 
 type PulsePayload struct {
@@ -214,6 +228,47 @@ func writeEnhancedEvent(username string, entry EnhancedEventEntry) {
 	kvSet(key, data)
 }
 
+func podcastKeyPrefix(username string) string {
+	return "pulse:podcast:" + username + ":"
+}
+
+func writePodcastLog(username string, entry PodcastLogEntry) {
+	key := podcastKeyPrefix(username) + time.Unix(entry.UnixTS, 0).UTC().Format(time.RFC3339) + ":" + entry.EpisodeID
+	data, _ := json.Marshal(entry)
+	kvSet(key, data)
+}
+
+func loadPodcastLogs(username string, since time.Time) []PodcastLogEntry {
+	prefix := podcastKeyPrefix(username)
+	keys, err := host.KVStoreList(prefix)
+	if err != nil || len(keys) == 0 {
+		return nil
+	}
+	sinceStr := since.UTC().Format(time.RFC3339)
+	var filtered []string
+	for _, k := range keys {
+		suffix := strings.TrimPrefix(k, prefix)
+		if len(suffix) >= len(sinceStr) && suffix[:len(sinceStr)] >= sinceStr {
+			filtered = append(filtered, k)
+		}
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+	valMap, err := host.KVStoreGetMany(filtered)
+	if err != nil {
+		return nil
+	}
+	var entries []PodcastLogEntry
+	for _, data := range valMap {
+		var e PodcastLogEntry
+		if json.Unmarshal(data, &e) == nil {
+			entries = append(entries, e)
+		}
+	}
+	return entries
+}
+
 func loadPlayLogs(username string, since time.Time) []PlayLogEntry {
 	prefix := logKeyPrefix(username)
 	keys, err := host.KVStoreList(prefix)
@@ -282,6 +337,17 @@ func loadEnhancedEvents(username string, since time.Time) []EnhancedEventEntry {
 func filterByPeriod(entries []PlayLogEntry, start, end time.Time) []PlayLogEntry {
 	s, e := start.Unix(), end.Unix()
 	var out []PlayLogEntry
+	for _, en := range entries {
+		if en.UnixTS >= s && en.UnixTS < e {
+			out = append(out, en)
+		}
+	}
+	return out
+}
+
+func filterPodcastByPeriod(entries []PodcastLogEntry, start, end time.Time) []PodcastLogEntry {
+	s, e := start.Unix(), end.Unix()
+	var out []PodcastLogEntry
 	for _, en := range entries {
 		if en.UnixTS >= s && en.UnixTS < e {
 			out = append(out, en)
@@ -449,9 +515,14 @@ func detectSessions(entries []PlayLogEntry) []ListeningSession {
 	return sessions
 }
 
-func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, periodKey string, trackGenres map[string]string, trackCreated map[string]time.Time, moodTrackSets map[string]map[string]bool, loc *time.Location) Snapshot {
-	if len(entries) == 0 {
+func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, podcasts []PodcastLogEntry, periodKey string, trackGenres map[string]string, trackCreated map[string]time.Time, moodTrackSets map[string]map[string]bool, loc *time.Location) Snapshot {
+	if len(entries) == 0 && len(podcasts) == 0 {
 		return Snapshot{Period: periodKey, Summary: "No listening data for this period."}
+	}
+	if len(entries) == 0 {
+		snap := Snapshot{Period: periodKey, Summary: "No music this period."}
+		applyPodcastStats(&snap, podcasts)
+		return snap
 	}
 
 	artistCount := map[string]int{}
@@ -849,8 +920,44 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, per
 	} else if snap.SessionCount == 1 {
 		summary += fmt.Sprintf(" Everything happened in a single %d-minute session.", snap.LongestSessionMins)
 	}
+	applyPodcastStats(&snap, podcasts)
 	snap.Summary = summary
 	return snap
+}
+
+func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry) {
+	if len(podcasts) == 0 {
+		return
+	}
+	channelCount := map[string]int{}
+	totalSecs := float32(0)
+	for _, p := range podcasts {
+		if p.ChannelTitle != "" {
+			channelCount[p.ChannelTitle]++
+		} else if p.ChannelID != "" {
+			channelCount[p.ChannelID]++
+		}
+		totalSecs += p.Duration
+	}
+	type kv struct {
+		k string
+		v int
+	}
+	var pairs []kv
+	for k, v := range channelCount {
+		pairs = append(pairs, kv{k, v})
+	}
+	sort.Slice(pairs, func(i, j int) bool { return pairs[i].v > pairs[j].v })
+	var topChannels []RankedItem
+	for i, p := range pairs {
+		if i >= 5 {
+			break
+		}
+		topChannels = append(topChannels, RankedItem{Name: p.k, Count: p.v})
+	}
+	snap.PodcastEpisodes = len(podcasts)
+	snap.PodcastMins = int(totalSecs / 60)
+	snap.TopPodcastChannels = topChannels
 }
 
 const (
@@ -1283,8 +1390,9 @@ func runUpdate() {
 
 	if configBool("clear_logs", false) {
 		n, _ := host.KVStoreDeleteByPrefix("pulse:log:")
-		host.KVStoreDeleteByPrefix("pulse:enhanced:") //nolint
-		host.KVStoreDelete("pulse:playlist_id")       //nolint
+		host.KVStoreDeleteByPrefix("pulse:enhanced:")  //nolint
+		host.KVStoreDeleteByPrefix("pulse:podcast:")   //nolint
+		host.KVStoreDelete("pulse:playlist_id")        //nolint
 		pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: cleared %d play log entries", n))
 	}
 
@@ -1313,6 +1421,13 @@ func runUpdate() {
 			usernames[parts[0]] = true
 		}
 	}
+	podcastKeys, _ := host.KVStoreList("pulse:podcast:")
+	for _, k := range podcastKeys {
+		parts := strings.SplitN(strings.TrimPrefix(k, "pulse:podcast:"), ":", 2)
+		if len(parts) == 2 {
+			usernames[parts[0]] = true
+		}
+	}
 	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: found %d users with play logs", len(usernames)))
 
 	lookbackYears := yearlyCount
@@ -1334,6 +1449,7 @@ func runUpdate() {
 	// Phase 1: load all entries and build lookup maps.
 	allEntries := map[string][]PlayLogEntry{}
 	allEnhanced := map[string][]EnhancedEventEntry{}
+	allPodcasts := map[string][]PodcastLogEntry{}
 	artistIDs := map[string]string{}
 	uniqueTrackIDs := map[string]bool{}
 	enhancedSince := nowT.AddDate(-lookbackYears, 0, 0)
@@ -1343,6 +1459,7 @@ func runUpdate() {
 		enhanced := loadEnhancedEvents(username, enhancedSince)
 		allEntries[username] = entries
 		allEnhanced[username] = enhanced
+		allPodcasts[username] = loadPodcastLogs(username, enhancedSince)
 		for _, e := range entries {
 			if e.ArtistID != "" && e.Artist != "" {
 				artistIDs[e.Artist] = e.ArtistID
@@ -1375,6 +1492,7 @@ func runUpdate() {
 	loc := localLocation()
 	for username, entries := range allEntries {
 		enhanced := allEnhanced[username]
+		podcasts := allPodcasts[username]
 		for i := 0; i < weeklyCount; i++ {
 			ws := weekStart(nowT.AddDate(0, 0, -i*7))
 			we := ws.AddDate(0, 0, 7)
@@ -1382,8 +1500,9 @@ func runUpdate() {
 			key := fmt.Sprintf("%d-W%02d", year, week)
 			pe := filterByPeriod(entries, ws, we)
 			xe := filterEnhancedByPeriod(enhanced, ws, we)
-			if len(pe) > 0 {
-				payload.Weekly[key] = generateSnapshot(pe, xe, key, trackGenres, trackCreated, moodTrackSets, loc)
+			pp := filterPodcastByPeriod(podcasts, ws, we)
+			if len(pe) > 0 || len(pp) > 0 {
+				payload.Weekly[key] = generateSnapshot(pe, xe, pp, key, trackGenres, trackCreated, moodTrackSets, loc)
 			}
 		}
 
@@ -1394,8 +1513,9 @@ func runUpdate() {
 			key := start.Format("2006-01")
 			pe := filterByPeriod(entries, start, end)
 			xe := filterEnhancedByPeriod(enhanced, start, end)
-			if len(pe) > 0 {
-				payload.Monthly[key] = generateSnapshot(pe, xe, key, trackGenres, trackCreated, moodTrackSets, loc)
+			pp := filterPodcastByPeriod(podcasts, start, end)
+			if len(pe) > 0 || len(pp) > 0 {
+				payload.Monthly[key] = generateSnapshot(pe, xe, pp, key, trackGenres, trackCreated, moodTrackSets, loc)
 			}
 		}
 
@@ -1406,8 +1526,9 @@ func runUpdate() {
 			key := start.Format("2006")
 			pe := filterByPeriod(entries, start, end)
 			xe := filterEnhancedByPeriod(enhanced, start, end)
-			if len(pe) > 0 {
-				payload.Yearly[key] = generateSnapshot(pe, xe, key, trackGenres, trackCreated, moodTrackSets, loc)
+			pp := filterPodcastByPeriod(podcasts, start, end)
+			if len(pe) > 0 || len(pp) > 0 {
+				payload.Yearly[key] = generateSnapshot(pe, xe, pp, key, trackGenres, trackCreated, moodTrackSets, loc)
 			}
 		}
 	}
@@ -1493,6 +1614,24 @@ func (p *pulsePlugin) PlaybackReport(_ scrobbler.PlaybackReportRequest) error {
 	return nil
 }
 
+func (p *pulsePlugin) OnPodcastPlayed(req podcast_scrobbler.PodcastPlayedRequest) error {
+	if req.Episode.ID == "" {
+		return nil
+	}
+	username := resolveUsername(req.Username)
+	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: PodcastPlayed user=%q episode=%q channel=%q", username, req.Episode.Title, req.Episode.ChannelTitle))
+	writePodcastLog(username, PodcastLogEntry{
+		UnixTS:       req.Episode.Timestamp,
+		EpisodeID:    req.Episode.ID,
+		EpisodeTitle: req.Episode.Title,
+		ChannelID:    req.Episode.ChannelID,
+		ChannelTitle: req.Episode.ChannelTitle,
+		Duration:     req.Episode.Duration,
+		Username:     req.Username,
+	})
+	return nil
+}
+
 func (p *pulsePlugin) OnCallback(req scheduler.SchedulerCallbackRequest) error {
 	runUpdate()
 	return nil
@@ -1512,6 +1651,7 @@ func (p *pulsePlugin) OnInit() error {
 func init() {
 	plugin := &pulsePlugin{}
 	scrobbler.Register(plugin)
+	podcast_scrobbler.Register(plugin)
 	scheduler.Register(plugin)
 	lifecycle.Register(plugin)
 }
