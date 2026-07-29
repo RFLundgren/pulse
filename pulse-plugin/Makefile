@@ -11,7 +11,7 @@ all: build package
 
 build:
 	@echo "Building Wasm module..."
-	tinygo build -o $(WASM_FILE) -target wasip1 -buildmode=c-shared .
+	tinygo build -o $(WASM_FILE) -target wasip1 -buildmode=c-shared -scheduler=none .
 
 package: build
 	@echo "Packaging into $(NDP_FILE)..."
