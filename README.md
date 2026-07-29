@@ -169,9 +169,9 @@ Pulse groups your play log entries into listening sessions using a **30-minute i
 
 ### Mood breakdown
 
-Pulse looks for playlists in your Navidrome library named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (exact name, case-insensitive), as well as playlists matching the pattern **AI [MoodName] [Mix]** (e.g. `AI Chill Mix`, `AI Happy Mix`). It reads the track IDs from each matching playlist and cross-references them against your play history to compute a mood play count per period.
+Pulse looks for playlists in your Navidrome library matching the pattern **AI [MoodName] [Mix]** (e.g. `AI Chill Mix`, `AI Happy Mix`, `AI Energetic Mix`) as well as playlists named exactly **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (case-insensitive). It reads the track IDs from each matching playlist and cross-references them against your play history to compute a mood play count per period.
 
-The easiest way to get these playlists is to install the **[Navidrome Mood plugin](https://github.com/RFLundgren/navidrome-mood-plugin)**, which automatically creates and maintains them based on audio feature data. Alternatively you can create and curate the playlists manually. Once they exist and contain tracks, Pulse will pick them up on the next scheduler run — no additional configuration needed.
+The recommended way to populate these playlists is to install the **[AI Mood Playlists Plugin](https://github.com/RFLundgren/AI-Mood-Playlists-Plugin)**, which automatically creates and maintains `AI [Mood] Mix` playlists across your library. Alternatively, the legacy **[Navidrome Mood plugin](https://github.com/RFLundgren/navidrome-mood-plugin)** creates the fixed-name playlists (Happy, Chill, etc.) — Pulse supports both formats simultaneously. You can also create and curate playlists manually. Once they exist and contain tracks, Pulse will pick them up on the next scheduler run — no additional configuration needed.
 
 In addition to the overall `mood_breakdown`, Pulse computes `mood_by_daypart` — a cross-tab showing which moods you listened to in each time-of-day segment (Morning, Afternoon, Evening, Night).
 
@@ -179,10 +179,10 @@ In addition to the overall `mood_breakdown`, Pulse computes `mood_by_daypart` �
 
 Navidrome supports two kinds of track tags:
 
-- **AI Tags** — tags assigned by Navidrome's built-in AI tagging feature (`getAllUserTags` / `getSongsByUserTag` APIs). These are server-generated descriptive labels like genre sub-genres, moods, or themes.
-- **My Tags** — tags you have created and assigned yourself (`getAllMyTags` / `getSongsByMyTag` APIs).
+- **AI Tags** — tags automatically assigned to your tracks by the **[AI Auto-Tagging Plugin](https://github.com/RFLundgren/AI-auto-tagging-plugin)**. These are AI-generated descriptive labels such as sub-genres, moods, and sonic themes, stored in Navidrome's built-in tag system (`getAllUserTags` / `getSongsByUserTag` APIs).
+- **My Tags** — tags you have created and assigned yourself in Navidrome (`getAllMyTags` / `getSongsByMyTag` APIs).
 
-Pulse fetches both tag sets on each scheduler run and cross-references them against your play history, producing `ai_tag_breakdown` and `my_tag_breakdown` ranked lists. Like moods, both also have per-daypart cross-tabs (`ai_tag_by_daypart`, `my_tag_by_daypart`). If your Navidrome instance has no AI tags or you have not created any personal tags, these fields will be absent.
+Pulse fetches both tag sets on each scheduler run and cross-references them against your play history, producing `ai_tag_breakdown` and `my_tag_breakdown` ranked lists. Like moods, both also have per-daypart cross-tabs (`ai_tag_by_daypart`, `my_tag_by_daypart`). If the AI Auto-Tagging Plugin has not run or you have not created any personal tags, these fields will be absent.
 
 ### Podcast tracking
 
@@ -600,10 +600,10 @@ Artwork requires either a Last.fm API key configured in Navidrome (for external 
 Genres are read from your Navidrome track metadata tags. If your library has no genre tags, no genres will appear. Genre data is fetched progressively — it may take several scheduler runs to cover all tracks in a long play history.
 
 **Mood breakdown is not appearing**
-Mood breakdown requires playlists named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (case-insensitive, or matching the `AI [Mood] Mix` pattern) to exist in your Navidrome library with at least some tracks in them. Install the [Navidrome Mood plugin](https://github.com/RFLundgren/navidrome-mood-plugin) to create and maintain these automatically, or create them manually. After the playlists exist, wait up to 5 minutes for the next scheduler run.
+Mood breakdown requires playlists matching the `AI [Mood] Mix` pattern or named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** to exist in your Navidrome library with at least some tracks in them. Install the [AI Mood Playlists Plugin](https://github.com/RFLundgren/AI-Mood-Playlists-Plugin) (recommended) or the legacy [Navidrome Mood plugin](https://github.com/RFLundgren/navidrome-mood-plugin) to create and maintain these automatically, or curate playlists manually. After the playlists exist, wait up to 5 minutes for the next scheduler run.
 
 **AI tag or My tag breakdown is not appearing**
-AI tags require Navidrome's AI tagging feature to be enabled and to have processed your library. My tags require you to have created at least one personal tag in Navidrome. If neither exists for your account, these fields will simply be absent.
+AI tags are populated by the [AI Auto-Tagging Plugin](https://github.com/RFLundgren/AI-auto-tagging-plugin). If it has not run against your library, `ai_tag_breakdown` will be absent. My tags require you to have created at least one personal tag in Navidrome. If neither exists, these fields will simply be absent.
 
 **Source attribution is all "unknown"**
 The `origin` and `playback_mode` parameters must be sent explicitly by the client. If your client only sends `nd_source`, the other dimensions will show `"unknown"`. No source attribution appears at all if the client sends no attribution parameters.
