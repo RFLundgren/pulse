@@ -1841,6 +1841,20 @@ func (p *pulsePlugin) Scrobble(req scrobbler.ScrobbleRequest) error {
 		Duration:  req.Track.Duration,
 		Username:  req.Username,
 	})
+	if req.Source != "" || req.Origin != "" || req.PlaybackMode != "" {
+		eventID := fmt.Sprintf("%d_%s", req.Timestamp, req.Track.ID)
+		ts := time.Unix(req.Timestamp, 0).UTC().Format(time.RFC3339)
+		writeEnhancedEvent(username, EnhancedEventEntry{
+			SchemaVersion: 1,
+			EventID:       eventID,
+			Timestamp:     ts,
+			Username:      req.Username,
+			TrackID:       req.Track.ID,
+			Source:        req.Source,
+			Origin:        req.Origin,
+			PlaybackMode:  req.PlaybackMode,
+		})
+	}
 	return nil
 }
 
