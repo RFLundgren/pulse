@@ -1,6 +1,6 @@
 # Pulse for Navidrome
 
-Pulse is a Navidrome plugin that records your listening history and generates rich, Spotify Wrapped-style recaps for weekly, monthly, and yearly periods. It tracks top artists, tracks, albums, and genres; listening streaks; peak days and times; weekday vs weekend splits; hourly patterns; session counts; diversity metrics; your track obsession; and artist artwork — all built from your real scrobble data with no external services required.
+Pulse is a Navidrome plugin that records your listening history and generates rich, Spotify Wrapped-style recaps for weekly, monthly, and yearly periods. It tracks top artists, tracks, albums, and genres; mood and tag breakdowns; listening streaks; peak days and times; weekday vs weekend splits; hourly patterns; session counts; diversity metrics; your track obsession; podcast listening; device and origin attribution; and artist artwork — all built from your real scrobble data with no external services required.
 
 ---
 
@@ -31,6 +31,9 @@ Pulse is a Navidrome plugin that records your listening history and generates ri
 - **Top tracks and albums** ranked by play count
 - **Top genres** derived from your Navidrome track metadata
 - **Mood breakdown** — how your listening splits across moods like Chill, Energetic, Happy, and more (requires mood playlists; see below)
+- **Mood by daypart** — which moods you gravitate toward at different times of day
+- **AI Tag breakdown** — listening split across Navidrome's AI-assigned track tags with per-daypart cross-tab
+- **My Tag breakdown** — listening split across your own user-defined tags with per-daypart cross-tab
 - **Track obsession** — the one song you couldn't stop playing
 - **Listening habits** — peak day of the week, favourite time of day (Morning / Afternoon / Evening / Night), weekday vs weekend split, time-of-day breakdown by daypart, and hourly listening patterns across all 24 hours
 - **Listening streak** — longest consecutive days with at least one play
@@ -39,6 +42,8 @@ Pulse is a Navidrome plugin that records your listening history and generates ri
 - **Quick stats** — total plays, unique artists, unique tracks, unique albums, daily average minutes
 - **Diversity metrics** — variety score (0–100), repeat ratio, and artist/album/genre concentration signals
 - **Library recency** — how your plays split between recent additions and long-owned tracks
+- **Podcast tracking** — episode count, total podcast minutes, top channels, podcast listening by time of day, and podcast listening by player app
+- **Source attribution** — device-type breakdown (phone, tablet, Auto, TV, desktop), play origin breakdown (album, playlist, queue, search), and streaming-vs-downloaded breakdown — requires a client that sends `nd_source`, `origin`, and `playback_mode` query parameters on scrobble requests
 - **Multi-user** — scrobbles are stored and attributed per user
 - **Demo mode** — generate realistic preview data instantly without needing any real history
 - **Zero external services** — everything runs inside Navidrome's plugin sandbox
@@ -120,8 +125,9 @@ Play music through any Subsonic-compatible app with scrobbling enabled. Pulse lo
 
 ```
 Music Player ──scrobble──► Navidrome ──► Pulse plugin
-                                               │
-                                    Records play in KV store
+  (+ nd_source, origin,                       │
+     playback_mode params)          Records play in KV store
+                                    Records enhanced event (device/origin/mode)
                                                │
                                    Scheduler fires every 5 min
                                                │
@@ -133,6 +139,10 @@ Music Player ──scrobble──► Navidrome ──► Pulse plugin
                                                │
                               Reads mood playlists (Happy, Chill, etc.)
                               to cross-reference with play history
+                                               │
+                           Reads AI tags via getAllUserTags / getSongsByUserTag
+                           Reads My tags via getAllMyTags / getSongsByMyTag
+                           to cross-reference with play history
                                                │
                                Detects listening sessions using
                                30-minute gap threshold
@@ -159,9 +169,38 @@ Pulse groups your play log entries into listening sessions using a **30-minute i
 
 ### Mood breakdown
 
-Pulse looks for playlists in your Navidrome library named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (exact name, case-insensitive). It reads the track IDs from each matching playlist and cross-references them against your play history to compute a mood play count per period.
+Pulse looks for playlists in your Navidrome library named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (exact name, case-insensitive), as well as playlists matching the pattern **AI [MoodName] [Mix]** (e.g. `AI Chill Mix`, `AI Happy Mix`). It reads the track IDs from each matching playlist and cross-references them against your play history to compute a mood play count per period.
 
 The easiest way to get these playlists is to install the **[Navidrome Mood plugin](https://github.com/RFLundgren/navidrome-mood-plugin)**, which automatically creates and maintains them based on audio feature data. Alternatively you can create and curate the playlists manually. Once they exist and contain tracks, Pulse will pick them up on the next scheduler run — no additional configuration needed.
+
+In addition to the overall `mood_breakdown`, Pulse computes `mood_by_daypart` — a cross-tab showing which moods you listened to in each time-of-day segment (Morning, Afternoon, Evening, Night).
+
+### AI Tags and My Tags
+
+Navidrome supports two kinds of track tags:
+
+- **AI Tags** — tags assigned by Navidrome's built-in AI tagging feature (`getAllUserTags` / `getSongsByUserTag` APIs). These are server-generated descriptive labels like genre sub-genres, moods, or themes.
+- **My Tags** — tags you have created and assigned yourself (`getAllMyTags` / `getSongsByMyTag` APIs).
+
+Pulse fetches both tag sets on each scheduler run and cross-references them against your play history, producing `ai_tag_breakdown` and `my_tag_breakdown` ranked lists. Like moods, both also have per-daypart cross-tabs (`ai_tag_by_daypart`, `my_tag_by_daypart`). If your Navidrome instance has no AI tags or you have not created any personal tags, these fields will be absent.
+
+### Podcast tracking
+
+If your Navidrome instance has a podcast capability enabled and your client scrobbles podcast episodes, Pulse records these separately from music plays. It tracks episode count, total podcast minutes, and top podcast channels. It also computes which time of day you tend to listen to podcasts (`podcast_by_daypart`) and which player app you use for podcasts (`podcast_by_player`).
+
+Podcast plays are **not** counted in `total_plays`, `total_minutes`, `top_artists`, or any music-specific breakdown — they are reported in their own dedicated fields.
+
+### Source attribution
+
+When a scrobble request includes device and context metadata, Pulse stores an enhanced event alongside the standard play log entry. On each scheduler run these enhanced events are aggregated into source attribution fields:
+
+- **`source_breakdown`** — how plays break down by device type (phone, tablet, Auto, TV, desktop)
+- **`origin_breakdown`** — how plays break down by where playback was started (album page, playlist, queue, search results, smart mix)
+- **`playback_mode_breakdown`** — how plays break down between streamed and downloaded
+- **`source_origin_matrix`** — a cross-tab of every source+origin combination with its play count
+- **`top_source`**, **`top_origin`**, **`top_playback_mode`** — the single most common value in each dimension
+
+Attribution data is only present when the client sends these parameters on scrobble requests. See [Source Attribution Parameters](#source-attribution-parameters) in the developer section.
 
 ### Artist artwork
 
@@ -285,6 +324,27 @@ Period key format:
   "longest_session_part": "Evening",
   "days_listened": 19,
   "total_days": 31,
+  "source_breakdown": [
+    { "name": "android_phone", "count": 61 },
+    { "name": "android_auto",  "count": 28 }
+  ],
+  "origin_breakdown": [
+    { "name": "album",    "count": 44 },
+    { "name": "playlist", "count": 33 },
+    { "name": "queue",    "count": 12 }
+  ],
+  "playback_mode_breakdown": [
+    { "name": "streamed",    "count": 72 },
+    { "name": "downloaded",  "count": 17 }
+  ],
+  "top_source": "android_phone",
+  "top_origin": "album",
+  "top_playback_mode": "streamed",
+  "source_origin_matrix": [
+    { "source": "android_phone", "origin": "album",    "count": 31 },
+    { "source": "android_phone", "origin": "playlist", "count": 20 },
+    { "source": "android_auto",  "origin": "album",    "count": 13 }
+  ],
   "summary": "You listened to 347 minutes of music from 12 artists across 22 sessions. Your top artist was Radiohead.",
   "top_artists": [
     { "name": "Radiohead",  "count": 23, "image_url": "https://lastfm.freetls.fastly.net/i/u/..." },
@@ -306,6 +366,58 @@ Period key format:
     { "name": "Chill",      "count": 24 },
     { "name": "Melancholy", "count": 18 },
     { "name": "Energetic",  "count": 11 }
+  ],
+  "mood_by_daypart": [
+    {
+      "group": "Evening",
+      "items": [
+        { "name": "Chill",      "count": 15 },
+        { "name": "Melancholy", "count": 10 }
+      ]
+    },
+    {
+      "group": "Morning",
+      "items": [
+        { "name": "Energetic", "count": 8 }
+      ]
+    }
+  ],
+  "ai_tag_breakdown": [
+    { "name": "indie",    "count": 19 },
+    { "name": "downtempo","count": 14 }
+  ],
+  "ai_tag_by_daypart": [
+    {
+      "group": "Evening",
+      "items": [
+        { "name": "downtempo", "count": 11 }
+      ]
+    }
+  ],
+  "my_tag_breakdown": [
+    { "name": "favourites", "count": 22 },
+    { "name": "rainy day",  "count": 9  }
+  ],
+  "my_tag_by_daypart": [
+    {
+      "group": "Night",
+      "items": [
+        { "name": "rainy day", "count": 7 }
+      ]
+    }
+  ],
+  "podcast_episodes": 8,
+  "podcast_mins": 214,
+  "top_podcast_channels": [
+    { "name": "99% Invisible", "count": 5 },
+    { "name": "Hardcore History", "count": 3 }
+  ],
+  "podcast_by_daypart": [
+    { "name": "Morning",   "count": 5 },
+    { "name": "Afternoon", "count": 3 }
+  ],
+  "podcast_by_player": [
+    { "name": "Cirque", "count": 8 }
   ],
   "obsession": {
     "track_name": "Exit Music (For a Film)",
@@ -331,6 +443,23 @@ All fields except `period`, `total_minutes`, and `summary` are optional (`omitem
 
 There is no explicit schema version field in the snapshot. New additive fields are always `omitempty` and will simply be absent in snapshots generated by older plugin versions. Clients should use feature-detection (check if a field is present) rather than version-gating. Breaking changes are not planned, but if they become necessary the payload will include a top-level `schema_version` integer.
 
+### Source attribution parameters
+
+To populate the source attribution fields (`source_breakdown`, `origin_breakdown`, `playback_mode_breakdown`, `source_origin_matrix`, and their `top_*` companions), your client must send three additional query parameters on scrobble requests to Navidrome's `scrobble.view` endpoint:
+
+| Parameter | Description | Valid values |
+|---|---|---|
+| `nd_source` | The device type making the scrobble request | `android_phone`, `android_tablet`, `android_auto`, `android_tv`, `windows_desktop` |
+| `origin` | Where in the UI the playback was started | `album`, `playlist`, `smart_mix`, `queue`, `search` |
+| `playback_mode` | Whether the track was streamed or played from local storage | `streamed`, `downloaded` |
+
+Example scrobble request with all three parameters:
+```
+GET /rest/scrobble.view?id=TRACK_ID&time=TIMESTAMP&nd_source=android_phone&origin=album&playback_mode=streamed&...
+```
+
+Unrecognised or missing values are normalised to `"unknown"` — they will still appear in the breakdown but under the `unknown` label. Only plays with at least one non-empty attribution field are stored as enhanced events.
+
 ---
 
 ## JSON Field Reference
@@ -340,55 +469,114 @@ There is no explicit schema version field in the snapshot. New additive fields a
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `period` | string | ✓ | Period key (e.g. `"2026-05"`, `"2026"`, `"2026-W21"`) |
-| `total_minutes` | int | ✓ | Total listening minutes in the period |
+| `total_minutes` | int | ✓ | Total listening minutes in the period (music only, excludes podcasts) |
 | `summary` | string | ✓ | Human-readable narrative summary |
-| `total_plays` | int | | Total scrobbled play count |
+| `total_plays` | int | | Total scrobbled music play count (excludes podcasts) |
 | `unique_artists` | int | | Number of distinct artists played |
 | `unique_tracks` | int | | Number of distinct tracks played |
 | `unique_albums` | int | | Number of distinct albums played |
-| `daily_avg_minutes` | int | | Average minutes listened per day |
+| `daily_avg_minutes` | int | | Average music minutes listened per day |
 | `peak_day` | string | | Day of the week with the most plays (e.g. `"Saturday"`) |
 | `time_of_day` | string | | Favourite listening time: `"Morning"`, `"Afternoon"`, `"Evening"`, or `"Night"` |
 | `listening_streak` | int | | Longest consecutive days with at least one play |
 | `days_listened` | int | | Number of distinct days with at least one play |
 | `total_days` | int | | Total days in the period |
-| `weekday_weekend_breakdown` | array | | Play counts split into `"Weekday"` and `"Weekend"` |
-| `daypart_breakdown` | array | | Play counts per daypart: Morning, Afternoon, Evening, Night |
-| `hourly_breakdown` | array | | Play counts per hour in `"HH:00"` format (only hours with plays are included) |
+| `weekday_weekend_breakdown` | RankedItem[] | | Play counts split into `"Weekday"` and `"Weekend"` |
+| `daypart_breakdown` | RankedItem[] | | Play counts per daypart: Morning, Afternoon, Evening, Night |
+| `hourly_breakdown` | RankedItem[] | | Play counts per hour in `"HH:00"` format (only hours with plays are included) |
 | `variety_score` | int | | 0–100 breadth score: higher = more varied listening |
 | `repeat_ratio` | int | | Percentage of plays that were repeats of tracks already heard in the period |
 | `artist_concentration` | int | | Percentage of plays from the single top artist |
 | `album_concentration` | int | | Percentage of plays from the single top album |
 | `genre_concentration` | int | | Percentage of plays from the top genre |
-| `library_recency_breakdown` | array | | Play counts split into `"Recent additions"` and `"Long-owned"` |
+| `library_recency_breakdown` | RankedItem[] | | Play counts split into `"Recent additions"` and `"Long-owned"` |
 | `recent_additions_ratio` | int | | Percentage of plays from tracks added to the library in the last 90 days |
 | `session_count` | int | | Number of distinct listening sessions (30-min gap threshold) |
 | `avg_session_mins` | int | | Average session length in minutes |
 | `longest_session_mins` | int | | Length of the longest session in minutes |
 | `longest_session_day` | string | | Day of the week the longest session fell on |
 | `longest_session_part` | string | | Time of day the longest session fell in (Morning/Afternoon/Evening/Night) |
-| `top_artists` | array | | Ranked list of `{ name, count, image_url? }` objects |
-| `top_tracks` | array | | Ranked list of `{ track_name, artist, count }` objects |
-| `top_albums` | array | | Ranked list of `{ name, count }` objects |
-| `top_genres` | array | | Ranked list of `{ name, count }` objects |
-| `mood_breakdown` | array | | Play counts per mood name (only present when mood playlists exist) |
-| `obsession` | object | | `{ track_name, artist, play_count }` for the most-repeated track |
+| `source_breakdown` | RankedItem[] | | Play counts by device type (see [Source attribution parameters](#source-attribution-parameters)) |
+| `origin_breakdown` | RankedItem[] | | Play counts by playback origin (album, playlist, queue, search, smart_mix) |
+| `playback_mode_breakdown` | RankedItem[] | | Play counts by playback mode (streamed, downloaded) |
+| `top_source` | string | | Most common device type |
+| `top_origin` | string | | Most common play origin |
+| `top_playback_mode` | string | | Most common playback mode |
+| `source_origin_matrix` | SourceOriginItem[] | | Cross-tab of every source+origin combination with its play count |
+| `top_artists` | TopArtist[] | | Ranked list of artists with play count and artwork |
+| `top_tracks` | RankedTrack[] | | Ranked list of tracks with track name, artist, and play count |
+| `top_albums` | RankedItem[] | | Ranked list of albums by play count |
+| `top_genres` | RankedItem[] | | Ranked list of genres by play count |
+| `mood_breakdown` | RankedItem[] | | Play counts per mood name (only present when mood playlists exist) |
+| `mood_by_daypart` | GroupedRankedItems[] | | Per-daypart cross-tab of mood plays |
+| `ai_tag_breakdown` | RankedItem[] | | Play counts per Navidrome AI tag (top 15) |
+| `ai_tag_by_daypart` | GroupedRankedItems[] | | Per-daypart cross-tab of AI tag plays |
+| `my_tag_breakdown` | RankedItem[] | | Play counts per user-defined tag (top 10) |
+| `my_tag_by_daypart` | GroupedRankedItems[] | | Per-daypart cross-tab of user-tag plays |
+| `podcast_episodes` | int | | Number of podcast episodes played in the period |
+| `podcast_mins` | int | | Total podcast listening minutes in the period |
+| `top_podcast_channels` | RankedItem[] | | Ranked list of podcast channels by episode count |
+| `podcast_by_daypart` | RankedItem[] | | Podcast episode counts per daypart (Morning/Afternoon/Evening/Night) |
+| `podcast_by_player` | RankedItem[] | | Podcast episode counts per client app name |
+| `obsession` | ObsessionStat | | The most-repeated track in the period |
 
-### RankedItem object (used in most arrays)
+### RankedItem object
+
+Used in most array fields — genre lists, mood breakdowns, daypart breakdowns, tag breakdowns, podcast fields, and more.
 
 | Field | Type | Description |
 |---|---|---|
-| `name` | string | Label (day name, genre name, mood name, hour string, etc.) |
+| `name` | string | Label (day name, genre name, mood name, hour string, tag name, etc.) |
 | `count` | int | Play count or raw count for this item |
-| `image_url` | string | Artist image URL (only present on `top_artists` items) |
 
-### Obsession object
+### TopArtist object
+
+Used in `top_artists`. Extends RankedItem with an optional artwork URL.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | string | Artist name |
+| `count` | int | Play count |
+| `image_url` | string | Artist image URL (absolute Last.fm CDN URL or relative Navidrome cover art path) |
+
+### RankedTrack object
+
+Used in `top_tracks`.
+
+| Field | Type | Description |
+|---|---|---|
+| `track_name` | string | Track title |
+| `artist` | string | Artist name |
+| `count` | int | Play count |
+
+### ObsessionStat object
+
+Used in `obsession`.
 
 | Field | Type | Description |
 |---|---|---|
 | `track_name` | string | Track title |
 | `artist` | string | Artist name |
 | `play_count` | int | Number of times played in the period |
+
+### SourceOriginItem object
+
+Used in `source_origin_matrix`. Each entry represents one unique source+origin combination.
+
+| Field | Type | Description |
+|---|---|---|
+| `source` | string | Device type (e.g. `"android_phone"`, `"android_auto"`) |
+| `origin` | string | Play origin (e.g. `"album"`, `"playlist"`) |
+| `count` | int | Play count for this combination |
+
+### GroupedRankedItems object
+
+Used in `mood_by_daypart`, `ai_tag_by_daypart`, and `my_tag_by_daypart`. Each entry groups the ranked items for one daypart.
+
+| Field | Type | Description |
+|---|---|---|
+| `group` | string | Daypart name: `"Morning"`, `"Afternoon"`, `"Evening"`, or `"Night"` |
+| `items` | RankedItem[] | Ranked items within this daypart (top 5 per group) |
 
 ---
 
@@ -412,7 +600,13 @@ Artwork requires either a Last.fm API key configured in Navidrome (for external 
 Genres are read from your Navidrome track metadata tags. If your library has no genre tags, no genres will appear. Genre data is fetched progressively — it may take several scheduler runs to cover all tracks in a long play history.
 
 **Mood breakdown is not appearing**
-Mood breakdown requires playlists named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (case-insensitive) to exist in your Navidrome library with at least some tracks in them. Install the [Navidrome Mood plugin](https://github.com/RFLundgren/navidrome-mood-plugin) to create and maintain these automatically, or create them manually. After the playlists exist, wait up to 5 minutes for the next scheduler run.
+Mood breakdown requires playlists named **Happy**, **Chill**, **Energetic**, **Melancholy**, **Party**, **Aggressive**, **Study**, **Workout**, or **Sleep** (case-insensitive, or matching the `AI [Mood] Mix` pattern) to exist in your Navidrome library with at least some tracks in them. Install the [Navidrome Mood plugin](https://github.com/RFLundgren/navidrome-mood-plugin) to create and maintain these automatically, or create them manually. After the playlists exist, wait up to 5 minutes for the next scheduler run.
+
+**AI tag or My tag breakdown is not appearing**
+AI tags require Navidrome's AI tagging feature to be enabled and to have processed your library. My tags require you to have created at least one personal tag in Navidrome. If neither exists for your account, these fields will simply be absent.
+
+**Source attribution is all "unknown"**
+The `origin` and `playback_mode` parameters must be sent explicitly by the client. If your client only sends `nd_source`, the other dimensions will show `"unknown"`. No source attribution appears at all if the client sends no attribution parameters.
 
 **Session count is zero or missing**
 Session detection requires at least two play log entries in the period. With fewer than two plays Pulse cannot determine session boundaries and omits the session fields.
@@ -431,7 +625,7 @@ Navidrome uses the filename as the plugin ID. If you uploaded `pulse-v2.ndp` it 
 |---|---|
 | `kvstore` | Store play logs, genre cache, artwork cache, and generated snapshots persistently between scheduler runs |
 | `users` | Identify the admin user for Subsonic API calls |
-| `subsonicapi` | Fetch track genres and artist artwork; create and update the Pulse-Data playlist |
+| `subsonicapi` | Fetch track genres, artist artwork, AI/user tags; create and update the Pulse-Data playlist |
 | `scheduler` | Run every 5 minutes to generate updated snapshots |
 | `config` | Read the configured username, UTC offset, and period toggle settings |
 
@@ -441,24 +635,33 @@ Navidrome uses the filename as the plugin ID. If you uploaded `pulse-v2.ndp` it 
 
 Requires [TinyGo](https://tinygo.org) 0.34 or later.
 
+The Makefile handles both compilation and packaging:
+
 ```bash
 cd pulse-plugin
-
-# Compile the WASM module
-tinygo build -opt=2 -scheduler=none -no-debug \
-  -o plugin.wasm -target wasip1 -buildmode=c-shared .
-
-# Package into an .ndp file (standard zip)
-zip pulse.ndp plugin.wasm manifest.json
+make
 ```
 
-On Windows (PowerShell):
-```powershell
+This produces `plugin.wasm` and `pulse.ndp`. To build only the WASM module without packaging:
+
+```bash
 cd pulse-plugin
-& "C:\tinygo\bin\tinygo.exe" build -opt=2 -scheduler=none -no-debug `
-  -o plugin.wasm -target wasip1 -buildmode=c-shared .
-Compress-Archive -Force -Path plugin.wasm,manifest.json -DestinationPath pulse_new.zip
-Move-Item pulse_new.zip pulse.ndp
+make build
+```
+
+**Both flags are required** — `-buildmode=c-shared` exports the `_initialize` entry point that Navidrome's plugin runtime uses to initialise the WASM reactor, and `-scheduler=none` eliminates the goroutine scheduler so that initialisation completes synchronously. Omitting either flag will cause the plugin to panic on load.
+
+On Windows without make, the equivalent PowerShell commands are:
+
+```powershell
+& "C:\tinygo\bin\tinygo.exe" build -o plugin.wasm -target wasip1 -buildmode=c-shared -scheduler=none .
+```
+
+```powershell
+$z = [System.IO.Compression.ZipFile]::Open("pulse.ndp", "Create")
+[System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, "pulse-plugin\plugin.wasm", "plugin.wasm") | Out-Null
+[System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, "pulse-plugin\manifest.json", "manifest.json") | Out-Null
+$z.Dispose()
 ```
 
 > **Note on WASM imports:** Navidrome's plugin runtime only exposes a specific set of host functions. The plugin must not reference `http_send` or any other non-exported host function — even if the code path referencing it is never reached at runtime, TinyGo will declare the import at the WASM module level and Navidrome will refuse to load the plugin. All external data fetching must go through the permitted `subsonicapi` permission.
