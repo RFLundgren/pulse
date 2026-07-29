@@ -66,7 +66,7 @@ It is just as important to understand what Pulse cannot do given the constraints
 
 ## Currently Supported Clients
 
-**Pulse data is currently only visible in [Cirque](https://github.com/RFLundgren/Cirque)**, an Android music app for Navidrome built specifically to read and render this format.
+**Pulse data is currently only visible in [Cirque](https://github.com/RFLundgren/Cirque_Release)**, an Android music app for Navidrome built specifically to read and render this format.
 
 Other Subsonic clients (Symfonium, Finamp, DSub, Substreamer, etc.) will see the `Pulse-Data` playlist in their library but treat it as a normal empty playlist — they have no knowledge of the JSON payload stored in the comment field.
 
