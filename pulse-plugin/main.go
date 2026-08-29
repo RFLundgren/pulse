@@ -80,6 +80,11 @@ type ObsessionStat struct {
 	Date      string `json:"date,omitempty"`
 }
 
+type Persona struct {
+	DiscoveryScore int    `json:"discovery_score"`
+	Style          string `json:"style,omitempty"`
+}
+
 type SourceOriginItem struct {
 	Source string `json:"source"`
 	Origin string `json:"origin"`
@@ -134,6 +139,7 @@ type Snapshot struct {
 	TopGenres               []RankedItem       `json:"top_genres,omitempty"`
 	MoodBreakdown           []RankedItem       `json:"mood_breakdown,omitempty"`
 	Obsession               *ObsessionStat     `json:"obsession,omitempty"`
+	Persona                 *Persona           `json:"persona,omitempty"`
 	PodcastEpisodes         int                `json:"podcast_episodes,omitempty"`
 	PodcastMins             int                `json:"podcast_mins,omitempty"`
 	TopPodcastChannels      []RankedItem       `json:"top_podcast_channels,omitempty"`
@@ -967,6 +973,10 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 	if len(snap.PlaybackModeBreakdown) > 0 {
 		snap.TopPlaybackMode = snap.PlaybackModeBreakdown[0].Name
 	}
+	snap.Persona = &Persona{DiscoveryScore: snap.VarietyScore}
+	if len(snap.TopArtists) > 0 {
+		snap.Persona.Style = snap.TopArtists[0].Name + " " + personaDescriptor(snap.VarietyScore)
+	}
 
 	summary := fmt.Sprintf("You listened to %d minutes of music.", snap.TotalMins)
 	if snap.UniqueArtists > 0 {
@@ -1009,6 +1019,19 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 	applyPodcastStats(&snap, podcasts)
 	snap.Summary = summary
 	return snap
+}
+
+// personaDescriptor labels a listening style from variety score, using the
+// same >=70/<=35 thresholds as the summary text so the two stay consistent.
+func personaDescriptor(varietyScore int) string {
+	switch {
+	case varietyScore >= 70:
+		return "Explorer"
+	case varietyScore <= 35:
+		return "Loyalist"
+	default:
+		return "Enthusiast"
+	}
 }
 
 func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry) {
@@ -1099,6 +1122,29 @@ func subsonicCall(endpoint, adminUser string) (string, error) {
 		}
 	}
 	return host.SubsonicAPICall(uri)
+}
+
+// subsonicCallChecked wraps subsonicCall and also treats a Subsonic-level
+// "failed" status (e.g. error 70 "data not found") as an error, since
+// host.SubsonicAPICall only reports transport-level failures.
+func subsonicCallChecked(endpoint, adminUser string) (string, error) {
+	body, err := subsonicCall(endpoint, adminUser)
+	if err != nil {
+		return body, err
+	}
+	var resp struct {
+		SR struct {
+			Status string `json:"status"`
+			Error  struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		} `json:"subsonic-response"`
+	}
+	if json.Unmarshal([]byte(body), &resp) == nil && resp.SR.Status == "failed" {
+		return body, fmt.Errorf("subsonic error %d: %s", resp.SR.Error.Code, resp.SR.Error.Message)
+	}
+	return body, nil
 }
 
 
@@ -1543,6 +1589,7 @@ func demoPayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
 			TopGenres:               demoGenres,
 			MoodBreakdown:           demoMoods,
 			Obsession:               &ObsessionStat{TrackName: obs.track, Artist: obs.artist, PlayCount: obsCount},
+			Persona:                 &Persona{DiscoveryScore: varietyScore, Style: top[0].Name + " " + personaDescriptor(varietyScore)},
 			SessionCount:            12 + seed%8,
 			AvgSessionMins:          38 + seed%20,
 			LongestSessionMins:      95 + seed%60,
@@ -1675,7 +1722,20 @@ func runUpdate() {
 			pdk.Log(pdk.LogError, "Pulse: findOrCreatePulsePlaylist failed: "+err.Error())
 			return
 		}
-		subsonicCall("updatePlaylist.view?playlistId="+playlistID+"&comment="+url.QueryEscape(string(jsonBytes)), adminUser) //nolint
+		_, err = subsonicCallChecked("updatePlaylist.view?playlistId="+playlistID+"&comment="+url.QueryEscape(string(jsonBytes)), adminUser)
+		if err != nil {
+			pdk.Log(pdk.LogError, "Pulse: updatePlaylist failed, recreating playlist: "+err.Error())
+			host.KVStoreDelete(playlistIDCacheKey) //nolint
+			playlistID, err = findOrCreatePulsePlaylist(adminUser)
+			if err != nil {
+				pdk.Log(pdk.LogError, "Pulse: recreate playlist failed: "+err.Error())
+				return
+			}
+			if _, err = subsonicCallChecked("updatePlaylist.view?playlistId="+playlistID+"&comment="+url.QueryEscape(string(jsonBytes)), adminUser); err != nil {
+				pdk.Log(pdk.LogError, "Pulse: retry updatePlaylist failed: "+err.Error())
+				return
+			}
+		}
 		pdk.Log(pdk.LogInfo, "Pulse: demo snapshot written to playlist "+playlistID)
 		return
 	}
@@ -1821,7 +1881,20 @@ func runUpdate() {
 		pdk.Log(pdk.LogError, "Pulse: findOrCreatePulsePlaylist failed: "+err.Error())
 		return
 	}
-	subsonicCall("updatePlaylist.view?playlistId="+playlistID+"&comment="+url.QueryEscape(string(jsonBytes)), adminUser) //nolint
+	_, err = subsonicCallChecked("updatePlaylist.view?playlistId="+playlistID+"&comment="+url.QueryEscape(string(jsonBytes)), adminUser)
+	if err != nil {
+		pdk.Log(pdk.LogError, "Pulse: updatePlaylist failed, recreating playlist: "+err.Error())
+		host.KVStoreDelete(playlistIDCacheKey) //nolint
+		playlistID, err = findOrCreatePulsePlaylist(adminUser)
+		if err != nil {
+			pdk.Log(pdk.LogError, "Pulse: recreate playlist failed: "+err.Error())
+			return
+		}
+		if _, err = subsonicCallChecked("updatePlaylist.view?playlistId="+playlistID+"&comment="+url.QueryEscape(string(jsonBytes)), adminUser); err != nil {
+			pdk.Log(pdk.LogError, "Pulse: retry updatePlaylist failed: "+err.Error())
+			return
+		}
+	}
 	pdk.Log(pdk.LogInfo, "Pulse: snapshot written to playlist "+playlistID)
 }
 
