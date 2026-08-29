@@ -251,10 +251,46 @@ func writePodcastLog(username string, entry PodcastLogEntry) {
 	kvSet(key, data)
 }
 
+// kvListByMonths batches KVStoreList calls by calendar month to work around
+// per-call size limits in the plugin SDK. Keys must use a RFC3339 timestamp
+// suffix (format "2006-01-...") immediately after the prefix.
+func kvListByMonths(prefix string, since, until time.Time) []string {
+	var all []string
+	for t := time.Date(since.Year(), since.Month(), 1, 0, 0, 0, 0, time.UTC); !t.After(until); t = t.AddDate(0, 1, 0) {
+		keys, err := host.KVStoreList(prefix + t.Format("2006-01"))
+		if err != nil {
+			continue
+		}
+		all = append(all, keys...)
+	}
+	return all
+}
+
+// kvGetManyBatched fetches KV values in chunks to work around per-call size limits.
+func kvGetManyBatched(keys []string) (map[string][]byte, error) {
+	const chunkSize = 100
+	result := make(map[string][]byte, len(keys))
+	for i := 0; i < len(keys); i += chunkSize {
+		end := i + chunkSize
+		if end > len(keys) {
+			end = len(keys)
+		}
+		vals, err := host.KVStoreGetMany(keys[i:end])
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range vals {
+			result[k] = v
+		}
+	}
+	return result, nil
+}
+
 func loadPodcastLogs(username string, since time.Time) []PodcastLogEntry {
 	prefix := podcastKeyPrefix(username)
-	keys, err := host.KVStoreList(prefix)
-	if err != nil || len(keys) == 0 {
+	now := time.Now().UTC()
+	keys := kvListByMonths(prefix, since.UTC(), now)
+	if len(keys) == 0 {
 		return nil
 	}
 	sinceStr := since.UTC().Format(time.RFC3339)
@@ -268,7 +304,7 @@ func loadPodcastLogs(username string, since time.Time) []PodcastLogEntry {
 	if len(filtered) == 0 {
 		return nil
 	}
-	valMap, err := host.KVStoreGetMany(filtered)
+	valMap, err := kvGetManyBatched(filtered)
 	if err != nil {
 		return nil
 	}
@@ -284,8 +320,9 @@ func loadPodcastLogs(username string, since time.Time) []PodcastLogEntry {
 
 func loadPlayLogs(username string, since time.Time) []PlayLogEntry {
 	prefix := logKeyPrefix(username)
-	keys, err := host.KVStoreList(prefix)
-	if err != nil || len(keys) == 0 {
+	now := time.Now().UTC()
+	keys := kvListByMonths(prefix, since.UTC(), now)
+	if len(keys) == 0 {
 		return nil
 	}
 	sinceStr := since.UTC().Format(time.RFC3339)
@@ -298,7 +335,7 @@ func loadPlayLogs(username string, since time.Time) []PlayLogEntry {
 	if len(filtered) == 0 {
 		return nil
 	}
-	valMap, err := host.KVStoreGetMany(filtered)
+	valMap, err := kvGetManyBatched(filtered)
 	if err != nil {
 		return nil
 	}
@@ -318,7 +355,7 @@ func loadEnhancedEvents(username string, since time.Time) []EnhancedEventEntry {
 	if err != nil || len(keys) == 0 {
 		return nil
 	}
-	valMap, err := host.KVStoreGetMany(keys)
+	valMap, err := kvGetManyBatched(keys)
 	if err != nil {
 		return nil
 	}
