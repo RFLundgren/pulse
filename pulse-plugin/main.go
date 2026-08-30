@@ -85,6 +85,12 @@ type Persona struct {
 	Style          string `json:"style,omitempty"`
 }
 
+type PodcastEpisodeDetail struct {
+	Title   string `json:"title"`
+	Channel string `json:"channel,omitempty"`
+	Date    string `json:"date"`
+}
+
 type SourceOriginItem struct {
 	Source string `json:"source"`
 	Origin string `json:"origin"`
@@ -98,58 +104,59 @@ type ListeningSession struct {
 }
 
 type Snapshot struct {
-	Period                  string             `json:"period"`
-	TotalMins               int                `json:"total_minutes"`
-	TotalPlays              int                `json:"total_plays"`
-	UniqueArtists           int                `json:"unique_artists"`
-	UniqueTracks            int                `json:"unique_tracks"`
-	UniqueAlbums            int                `json:"unique_albums,omitempty"`
-	DailyAvgMins            int                `json:"daily_avg_minutes"`
-	PeakDay                 string             `json:"peak_day,omitempty"`
-	TimeOfDay               string             `json:"time_of_day,omitempty"`
-	ListeningStreak         int                `json:"listening_streak,omitempty"`
-	WeekdayWeekendBreakdown []RankedItem       `json:"weekday_weekend_breakdown,omitempty"`
-	DaypartBreakdown        []RankedItem       `json:"daypart_breakdown,omitempty"`
-	HourlyBreakdown         []RankedItem       `json:"hourly_breakdown,omitempty"`
-	VarietyScore            int                `json:"variety_score,omitempty"`
-	RepeatRatio             int                `json:"repeat_ratio,omitempty"`
-	ArtistConcentration     int                `json:"artist_concentration,omitempty"`
-	AlbumConcentration      int                `json:"album_concentration,omitempty"`
-	GenreConcentration      int                `json:"genre_concentration,omitempty"`
-	LibraryRecencyBreakdown []RankedItem       `json:"library_recency_breakdown,omitempty"`
-	RecentAdditionsRatio    int                `json:"recent_additions_ratio,omitempty"`
-	SessionCount            int                `json:"session_count,omitempty"`
-	AvgSessionMins          int                `json:"avg_session_mins,omitempty"`
-	LongestSessionMins      int                `json:"longest_session_mins,omitempty"`
-	LongestSessionDay       string             `json:"longest_session_day,omitempty"`
-	LongestSessionPart      string             `json:"longest_session_part,omitempty"`
-	DaysListened            int                `json:"days_listened,omitempty"`
-	TotalDays               int                `json:"total_days,omitempty"`
-	SourceBreakdown         []RankedItem       `json:"source_breakdown,omitempty"`
-	OriginBreakdown         []RankedItem       `json:"origin_breakdown,omitempty"`
-	PlaybackModeBreakdown   []RankedItem       `json:"playback_mode_breakdown,omitempty"`
-	TopSource               string             `json:"top_source,omitempty"`
-	TopOrigin               string             `json:"top_origin,omitempty"`
-	TopPlaybackMode         string             `json:"top_playback_mode,omitempty"`
-	SourceOriginMatrix      []SourceOriginItem `json:"source_origin_matrix,omitempty"`
-	Summary                 string             `json:"summary"`
-	TopArtists              []RankedItem       `json:"top_artists"`
-	TopTracks               []RankedTrack      `json:"top_tracks,omitempty"`
-	TopAlbums               []RankedItem       `json:"top_albums,omitempty"`
-	TopGenres               []RankedItem       `json:"top_genres,omitempty"`
-	MoodBreakdown           []RankedItem       `json:"mood_breakdown,omitempty"`
-	Obsession               *ObsessionStat     `json:"obsession,omitempty"`
-	Persona                 *Persona           `json:"persona,omitempty"`
-	PodcastEpisodes         int                `json:"podcast_episodes,omitempty"`
-	PodcastMins             int                `json:"podcast_mins,omitempty"`
-	TopPodcastChannels      []RankedItem       `json:"top_podcast_channels,omitempty"`
-	AITagBreakdown          []RankedItem         `json:"ai_tag_breakdown,omitempty"`
-	MyTagBreakdown          []RankedItem         `json:"my_tag_breakdown,omitempty"`
-	PodcastByDaypart        []RankedItem         `json:"podcast_by_daypart,omitempty"`
-	PodcastByPlayer         []RankedItem         `json:"podcast_by_player,omitempty"`
-	MoodByDaypart           []GroupedRankedItems `json:"mood_by_daypart,omitempty"`
-	AITagByDaypart          []GroupedRankedItems `json:"ai_tag_by_daypart,omitempty"`
-	MyTagByDaypart          []GroupedRankedItems `json:"my_tag_by_daypart,omitempty"`
+	Period                  string                 `json:"period"`
+	TotalMins               int                    `json:"total_minutes"`
+	TotalPlays              int                    `json:"total_plays"`
+	UniqueArtists           int                    `json:"unique_artists"`
+	UniqueTracks            int                    `json:"unique_tracks"`
+	UniqueAlbums            int                    `json:"unique_albums,omitempty"`
+	DailyAvgMins            int                    `json:"daily_avg_minutes"`
+	PeakDay                 string                 `json:"peak_day,omitempty"`
+	TimeOfDay               string                 `json:"time_of_day,omitempty"`
+	ListeningStreak         int                    `json:"listening_streak,omitempty"`
+	WeekdayWeekendBreakdown []RankedItem           `json:"weekday_weekend_breakdown,omitempty"`
+	DaypartBreakdown        []RankedItem           `json:"daypart_breakdown,omitempty"`
+	HourlyBreakdown         []RankedItem           `json:"hourly_breakdown,omitempty"`
+	VarietyScore            int                    `json:"variety_score,omitempty"`
+	RepeatRatio             int                    `json:"repeat_ratio,omitempty"`
+	ArtistConcentration     int                    `json:"artist_concentration,omitempty"`
+	AlbumConcentration      int                    `json:"album_concentration,omitempty"`
+	GenreConcentration      int                    `json:"genre_concentration,omitempty"`
+	LibraryRecencyBreakdown []RankedItem           `json:"library_recency_breakdown,omitempty"`
+	RecentAdditionsRatio    int                    `json:"recent_additions_ratio,omitempty"`
+	SessionCount            int                    `json:"session_count,omitempty"`
+	AvgSessionMins          int                    `json:"avg_session_mins,omitempty"`
+	LongestSessionMins      int                    `json:"longest_session_mins,omitempty"`
+	LongestSessionDay       string                 `json:"longest_session_day,omitempty"`
+	LongestSessionPart      string                 `json:"longest_session_part,omitempty"`
+	DaysListened            int                    `json:"days_listened,omitempty"`
+	TotalDays               int                    `json:"total_days,omitempty"`
+	SourceBreakdown         []RankedItem           `json:"source_breakdown,omitempty"`
+	OriginBreakdown         []RankedItem           `json:"origin_breakdown,omitempty"`
+	PlaybackModeBreakdown   []RankedItem           `json:"playback_mode_breakdown,omitempty"`
+	TopSource               string                 `json:"top_source,omitempty"`
+	TopOrigin               string                 `json:"top_origin,omitempty"`
+	TopPlaybackMode         string                 `json:"top_playback_mode,omitempty"`
+	SourceOriginMatrix      []SourceOriginItem     `json:"source_origin_matrix,omitempty"`
+	Summary                 string                 `json:"summary"`
+	TopArtists              []RankedItem           `json:"top_artists"`
+	TopTracks               []RankedTrack          `json:"top_tracks,omitempty"`
+	TopAlbums               []RankedItem           `json:"top_albums,omitempty"`
+	TopGenres               []RankedItem           `json:"top_genres,omitempty"`
+	MoodBreakdown           []RankedItem           `json:"mood_breakdown,omitempty"`
+	Obsession               *ObsessionStat         `json:"obsession,omitempty"`
+	Persona                 *Persona               `json:"persona,omitempty"`
+	PodcastEpisodes         int                    `json:"podcast_episodes,omitempty"`
+	PodcastMins             int                    `json:"podcast_mins,omitempty"`
+	TopPodcastChannels      []RankedItem           `json:"top_podcast_channels,omitempty"`
+	AITagBreakdown          []RankedItem           `json:"ai_tag_breakdown,omitempty"`
+	MyTagBreakdown          []RankedItem           `json:"my_tag_breakdown,omitempty"`
+	PodcastByDaypart        []RankedItem           `json:"podcast_by_daypart,omitempty"`
+	PodcastByPlayer         []RankedItem           `json:"podcast_by_player,omitempty"`
+	PodcastEpisodeDetails   []PodcastEpisodeDetail `json:"podcast_episode_details,omitempty"`
+	MoodByDaypart           []GroupedRankedItems   `json:"mood_by_daypart,omitempty"`
+	AITagByDaypart          []GroupedRankedItems   `json:"ai_tag_by_daypart,omitempty"`
+	MyTagByDaypart          []GroupedRankedItems   `json:"my_tag_by_daypart,omitempty"`
 }
 
 type PulsePayload struct {
@@ -577,7 +584,7 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 	}
 	if len(entries) == 0 {
 		snap := Snapshot{Period: periodKey, Summary: "No music this period."}
-		applyPodcastStats(&snap, podcasts)
+		applyPodcastStats(&snap, podcasts, loc)
 		return snap
 	}
 
@@ -1016,7 +1023,7 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 	} else if snap.SessionCount == 1 {
 		summary += fmt.Sprintf(" Everything happened in a single %d-minute session.", snap.LongestSessionMins)
 	}
-	applyPodcastStats(&snap, podcasts)
+	applyPodcastStats(&snap, podcasts, loc)
 	snap.Summary = summary
 	return snap
 }
@@ -1034,7 +1041,7 @@ func personaDescriptor(varietyScore int) string {
 	}
 }
 
-func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry) {
+func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry, loc *time.Location) {
 	if len(podcasts) == 0 {
 		return
 	}
@@ -1042,6 +1049,7 @@ func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry) {
 	dpCount := map[int]int{}
 	playerCount := map[string]int{}
 	totalSecs := float32(0)
+	latestByEpisode := map[string]PodcastLogEntry{}
 	for _, p := range podcasts {
 		if p.ChannelTitle != "" {
 			channelCount[p.ChannelTitle]++
@@ -1049,10 +1057,13 @@ func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry) {
 			channelCount[p.ChannelID]++
 		}
 		totalSecs += p.Duration
-		h := int((p.UnixTS % 86400) / 3600)
-		dpCount[hourToDaypart(h)]++
+		dp := hourToDaypart(time.Unix(p.UnixTS, 0).In(loc).Hour())
+		dpCount[dp]++
 		if p.PlayerName != "" {
 			playerCount[p.PlayerName]++
+		}
+		if existing, ok := latestByEpisode[p.EpisodeID]; !ok || p.UnixTS > existing.UnixTS {
+			latestByEpisode[p.EpisodeID] = p
 		}
 	}
 	type kv struct {
@@ -1092,11 +1103,34 @@ func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry) {
 			podcastByPlayer = append(podcastByPlayer, RankedItem{Name: p.k, Count: p.v})
 		}
 	}
-	snap.PodcastEpisodes = len(podcasts)
+	var episodeEntries []PodcastLogEntry
+	for _, p := range latestByEpisode {
+		episodeEntries = append(episodeEntries, p)
+	}
+	sort.Slice(episodeEntries, func(i, j int) bool { return episodeEntries[i].UnixTS > episodeEntries[j].UnixTS })
+	const maxEpisodeDetails = 25
+	var episodeDetails []PodcastEpisodeDetail
+	for i, p := range episodeEntries {
+		if i >= maxEpisodeDetails {
+			break
+		}
+		channel := p.ChannelTitle
+		if channel == "" {
+			channel = p.ChannelID
+		}
+		episodeDetails = append(episodeDetails, PodcastEpisodeDetail{
+			Title:   p.EpisodeTitle,
+			Channel: channel,
+			Date:    time.Unix(p.UnixTS, 0).In(loc).Format("2006-01-02"),
+		})
+	}
+
+	snap.PodcastEpisodes = len(latestByEpisode)
 	snap.PodcastMins = int(totalSecs / 60)
 	snap.TopPodcastChannels = topChannels
 	snap.PodcastByDaypart = podcastByDaypart
 	snap.PodcastByPlayer = podcastByPlayer
+	snap.PodcastEpisodeDetails = episodeDetails
 }
 
 const (
@@ -1146,7 +1180,6 @@ func subsonicCallChecked(endpoint, adminUser string) (string, error) {
 	}
 	return body, nil
 }
-
 
 func fetchArtistImage(artistID, adminUser string) string {
 	cacheKey := "pulse:artist_img:" + artistID
@@ -1705,9 +1738,9 @@ func runUpdate() {
 
 	if configBool("clear_logs", false) {
 		n, _ := host.KVStoreDeleteByPrefix("pulse:log:")
-		host.KVStoreDeleteByPrefix("pulse:enhanced:")  //nolint
-		host.KVStoreDeleteByPrefix("pulse:podcast:")   //nolint
-		host.KVStoreDelete("pulse:playlist_id")        //nolint
+		host.KVStoreDeleteByPrefix("pulse:enhanced:") //nolint
+		host.KVStoreDeleteByPrefix("pulse:podcast:")  //nolint
+		host.KVStoreDelete("pulse:playlist_id")       //nolint
 		pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: cleared %d play log entries", n))
 	}
 
