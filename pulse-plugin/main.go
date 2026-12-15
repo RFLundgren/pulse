@@ -1572,11 +1572,36 @@ func fetchMyTagTrackSets(username string, deadline time.Time) map[string]map[str
 	return result
 }
 
-func findOrCreatePulsePlaylist(adminUser string) (string, error) {
-	if cached, ok := kvGet(playlistIDCacheKey); ok && len(cached) > 0 {
+// pulsePlaylistKey is where one user's Pulse-Data playlist id is cached.
+func pulsePlaylistKey(user string) string {
+	return playlistIDCacheKey + ":" + strings.ToLower(strings.TrimSpace(user))
+}
+
+// forgetPulsePlaylist drops a user's cached playlist id (including the pre-per-user admin key, which
+// would otherwise be picked up again) so the playlist is looked up or recreated.
+func forgetPulsePlaylist(user, adminUser string) {
+	host.KVStoreDelete(pulsePlaylistKey(user)) //nolint
+	if strings.EqualFold(user, adminUser) {
+		host.KVStoreDelete(playlistIDCacheKey) //nolint
+	}
+}
+
+// findOrCreatePulsePlaylist returns the id of the user's own Pulse-Data playlist, creating it as that
+// user if it does not exist. Each user gets their own, so every Cirque client finds the right one
+// by name through its normal playlist list.
+func findOrCreatePulsePlaylist(user, adminUser string) (string, error) {
+	key := pulsePlaylistKey(user)
+	if cached, ok := kvGet(key); ok && len(cached) > 0 {
 		return string(cached), nil
 	}
-	body, err := subsonicCall("getPlaylists.view", adminUser)
+	// Before per-user playlists the admin's id was cached under the bare key; keep using that playlist.
+	if strings.EqualFold(user, adminUser) {
+		if legacy, ok := kvGet(playlistIDCacheKey); ok && len(legacy) > 0 {
+			kvSet(key, legacy)
+			return string(legacy), nil
+		}
+	}
+	body, err := subsonicCall("getPlaylists.view", user)
 	if err != nil {
 		return "", err
 	}
@@ -1584,8 +1609,9 @@ func findOrCreatePulsePlaylist(adminUser string) (string, error) {
 		SR struct {
 			Playlists struct {
 				Playlist []struct {
-					ID   string `json:"id"`
-					Name string `json:"name"`
+					ID    string `json:"id"`
+					Name  string `json:"name"`
+					Owner string `json:"owner"`
 				} `json:"playlist"`
 			} `json:"playlists"`
 		} `json:"subsonic-response"`
@@ -1594,12 +1620,13 @@ func findOrCreatePulsePlaylist(adminUser string) (string, error) {
 		return "", err
 	}
 	for _, pl := range resp.SR.Playlists.Playlist {
-		if pl.Name == pulsePlaylistName {
-			kvSet(playlistIDCacheKey, []byte(pl.ID))
+		// Another user's public Pulse-Data playlist is visible here too; only take the user's own.
+		if pl.Name == pulsePlaylistName && (pl.Owner == "" || strings.EqualFold(pl.Owner, user)) {
+			kvSet(key, []byte(pl.ID))
 			return pl.ID, nil
 		}
 	}
-	createBody, err := subsonicCall("createPlaylist.view?name="+url.QueryEscape(pulsePlaylistName), adminUser)
+	createBody, err := subsonicCall("createPlaylist.view?name="+url.QueryEscape(pulsePlaylistName), user)
 	if err != nil {
 		return "", err
 	}
@@ -1617,8 +1644,49 @@ func findOrCreatePulsePlaylist(adminUser string) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("createPlaylist returned empty ID")
 	}
-	kvSet(playlistIDCacheKey, []byte(id))
+	kvSet(key, []byte(id))
 	return id, nil
+}
+
+// writePulsePlaylist stores the snapshot JSON in the user's Pulse-Data playlist comment. A cached id
+// that has gone stale (the playlist was deleted) is dropped and the playlist recreated once.
+func writePulsePlaylist(user, adminUser string, jsonBytes []byte) (string, error) {
+	comment := url.QueryEscape(string(jsonBytes))
+	update := func(id string) error {
+		_, err := subsonicCallChecked("updatePlaylist.view?playlistId="+id+"&comment="+comment, user)
+		return err
+	}
+	playlistID, err := findOrCreatePulsePlaylist(user, adminUser)
+	if err != nil {
+		return "", fmt.Errorf("find or create playlist: %w", err)
+	}
+	if err := update(playlistID); err != nil {
+		pdk.Log(pdk.LogError, fmt.Sprintf("Pulse: updatePlaylist failed for %s, recreating playlist: %s", user, err))
+		forgetPulsePlaylist(user, adminUser)
+		playlistID, err = findOrCreatePulsePlaylist(user, adminUser)
+		if err != nil {
+			return "", fmt.Errorf("recreate playlist: %w", err)
+		}
+		if err := update(playlistID); err != nil {
+			return "", fmt.Errorf("retry updatePlaylist: %w", err)
+		}
+	}
+	return playlistID, nil
+}
+
+// newPulsePayload returns an empty payload with a map for each enabled period type.
+func newPulsePayload(weeklyCount, monthlyCount, yearlyCount int) PulsePayload {
+	payload := PulsePayload{}
+	if weeklyCount > 0 {
+		payload.Weekly = map[string]Snapshot{}
+	}
+	if monthlyCount > 0 {
+		payload.Monthly = map[string]Snapshot{}
+	}
+	if yearlyCount > 0 {
+		payload.Yearly = map[string]Snapshot{}
+	}
+	return payload
 }
 
 func configBool(key string, def bool) bool {
@@ -1865,9 +1933,9 @@ func runUpdate() {
 
 	if configBool("clear_logs", false) {
 		n, _ := host.KVStoreDeleteByPrefix("pulse:log:")
-		host.KVStoreDeleteByPrefix("pulse:enhanced:") //nolint
-		host.KVStoreDeleteByPrefix("pulse:podcast:")  //nolint
-		host.KVStoreDelete("pulse:playlist_id")       //nolint
+		host.KVStoreDeleteByPrefix("pulse:enhanced:")   //nolint
+		host.KVStoreDeleteByPrefix("pulse:podcast:")    //nolint
+		host.KVStoreDeleteByPrefix("pulse:playlist_id") //nolint
 		pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: cleared %d play log entries", n))
 	}
 
@@ -1877,24 +1945,10 @@ func runUpdate() {
 		if err != nil {
 			return
 		}
-		playlistID, err := findOrCreatePulsePlaylist(adminUser)
+		playlistID, err := writePulsePlaylist(adminUser, adminUser, jsonBytes)
 		if err != nil {
-			pdk.Log(pdk.LogError, "Pulse: findOrCreatePulsePlaylist failed: "+err.Error())
+			pdk.Log(pdk.LogError, "Pulse: could not write the demo snapshot: "+err.Error())
 			return
-		}
-		_, err = subsonicCallChecked("updatePlaylist.view?playlistId="+playlistID+"&comment="+url.QueryEscape(string(jsonBytes)), adminUser)
-		if err != nil {
-			pdk.Log(pdk.LogError, "Pulse: updatePlaylist failed, recreating playlist: "+err.Error())
-			host.KVStoreDelete(playlistIDCacheKey) //nolint
-			playlistID, err = findOrCreatePulsePlaylist(adminUser)
-			if err != nil {
-				pdk.Log(pdk.LogError, "Pulse: recreate playlist failed: "+err.Error())
-				return
-			}
-			if _, err = subsonicCallChecked("updatePlaylist.view?playlistId="+playlistID+"&comment="+url.QueryEscape(string(jsonBytes)), adminUser); err != nil {
-				pdk.Log(pdk.LogError, "Pulse: retry updatePlaylist failed: "+err.Error())
-				return
-			}
 		}
 		pdk.Log(pdk.LogInfo, "Pulse: demo snapshot written to playlist "+playlistID)
 		return
@@ -1918,29 +1972,14 @@ func runUpdate() {
 	}
 	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: found %d users with play logs", len(usernames)))
 
-	// The Pulse-Data playlist holds one payload keyed only by period, so it can describe one user.
-	// Snapshotting several used to let whichever user was processed last overwrite the others for
-	// each period - in random map order, so the numbers changed from run to run.
-	snapshotUser := snapshotUsername(adminUser, usernames)
-	if len(usernames) > 1 {
-		pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: snapshot is for user %q; ignoring %d other user(s) with play logs", snapshotUser, len(usernames)-1))
-	}
-	usernames = map[string]bool{snapshotUser: true}
+	// Every user with play logs gets their own Pulse, stored in their own Pulse-Data playlist. A set
+	// "username" restricts it to that one user.
+	users := snapshotUsers(usernames)
+	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: building Pulse for %d user(s): %s", len(users), strings.Join(users, ", ")))
 
 	lookbackYears := yearlyCount
 	if lookbackYears < 1 {
 		lookbackYears = 1
-	}
-
-	payload := PulsePayload{}
-	if weeklyCount > 0 {
-		payload.Weekly = map[string]Snapshot{}
-	}
-	if monthlyCount > 0 {
-		payload.Monthly = map[string]Snapshot{}
-	}
-	if yearlyCount > 0 {
-		payload.Yearly = map[string]Snapshot{}
 	}
 
 	// Phase 1: load all entries and build lookup maps.
@@ -1951,7 +1990,7 @@ func runUpdate() {
 	uniqueTrackIDs := map[string]bool{}
 	enhancedSince := nowT.AddDate(-lookbackYears, 0, 0)
 
-	for username := range usernames {
+	for _, username := range users {
 		entries := loadPlayLogs(username, enhancedSince)
 		enhanced := loadEnhancedEvents(username, enhancedSince)
 		allEntries[username] = entries
@@ -1998,9 +2037,11 @@ func runUpdate() {
 	// Periods run from local midnight, so a Monday-morning play lands in the
 	// week the listener experienced rather than the previous UTC week.
 	nowL := nowT.In(loc)
-	for username, entries := range allEntries {
+	for _, username := range users {
+		entries := allEntries[username]
 		enhanced := allEnhanced[username]
 		podcasts := allPodcasts[username]
+		payload := newPulsePayload(weeklyCount, monthlyCount, yearlyCount)
 
 		// My Tags are per-user.
 		myTagTrackSets := fetchMyTagTrackSets(username, tagDeadline)
@@ -2041,35 +2082,21 @@ func runUpdate() {
 				payload.Yearly[key] = generateSnapshot(pe, xe, pp, key, trackGenres, trackCreated, moodTrackSets, aiTagTrackSets, myTagTrackSets, loc)
 			}
 		}
-	}
 
-	// Phase 4: enrich top artist artwork.
-	enrichArtistImages(&payload, artistIDs, adminUser)
-
-	jsonBytes, err := json.Marshal(payload)
-	if err != nil {
-		return
-	}
-	playlistID, err := findOrCreatePulsePlaylist(adminUser)
-	if err != nil {
-		pdk.Log(pdk.LogError, "Pulse: findOrCreatePulsePlaylist failed: "+err.Error())
-		return
-	}
-	_, err = subsonicCallChecked("updatePlaylist.view?playlistId="+playlistID+"&comment="+url.QueryEscape(string(jsonBytes)), adminUser)
-	if err != nil {
-		pdk.Log(pdk.LogError, "Pulse: updatePlaylist failed, recreating playlist: "+err.Error())
-		host.KVStoreDelete(playlistIDCacheKey) //nolint
-		playlistID, err = findOrCreatePulsePlaylist(adminUser)
+		// Phase 4: enrich top artist artwork, then store this user's snapshot in their own playlist.
+		enrichArtistImages(&payload, artistIDs, adminUser)
+		jsonBytes, err := json.Marshal(payload)
 		if err != nil {
-			pdk.Log(pdk.LogError, "Pulse: recreate playlist failed: "+err.Error())
-			return
+			pdk.Log(pdk.LogError, fmt.Sprintf("Pulse: could not encode the snapshot for %s: %s", username, err))
+			continue
 		}
-		if _, err = subsonicCallChecked("updatePlaylist.view?playlistId="+playlistID+"&comment="+url.QueryEscape(string(jsonBytes)), adminUser); err != nil {
-			pdk.Log(pdk.LogError, "Pulse: retry updatePlaylist failed: "+err.Error())
-			return
+		playlistID, err := writePulsePlaylist(username, adminUser, jsonBytes)
+		if err != nil {
+			pdk.Log(pdk.LogError, fmt.Sprintf("Pulse: could not write the snapshot for %s: %s", username, err))
+			continue
 		}
+		pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: snapshot written for %s to playlist %s", username, playlistID))
 	}
-	pdk.Log(pdk.LogInfo, "Pulse: snapshot written to playlist "+playlistID)
 }
 
 // Plugin implementation
@@ -2133,35 +2160,27 @@ func pairHasUnknown(key string) bool {
 	return false
 }
 
-// snapshotUsername picks the one user the Pulse-Data snapshot describes: the configured "username",
-// else the admin user, else (only when neither is set) the single known user, or the first by name
-// so the choice is at least stable between runs. The stored spelling of the name is preserved because
-// it is part of the KV keys.
-func snapshotUsername(adminUser string, known map[string]bool) string {
-	want := ""
-	if v, ok := pdk.GetConfig("username"); ok {
-		want = strings.TrimSpace(v)
-	}
-	if want == "" {
-		want = strings.TrimSpace(adminUser)
-	}
-	if want != "" {
-		for name := range known {
-			if strings.EqualFold(name, want) {
-				return name
-			}
-		}
-		return want
-	}
+// snapshotUsers lists the users to build a Pulse for: everyone with play logs, in a stable order, or
+// only the configured "username" when one is set (empty if that user has no logs).
+func snapshotUsers(known map[string]bool) []string {
 	names := make([]string, 0, len(known))
 	for name := range known {
-		names = append(names, name)
+		if strings.TrimSpace(name) != "" {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
-	if len(names) > 0 {
-		return names[0]
+	if v, ok := pdk.GetConfig("username"); ok {
+		if want := strings.TrimSpace(v); want != "" {
+			for _, name := range names {
+				if strings.EqualFold(name, want) {
+					return []string{name}
+				}
+			}
+			return nil
+		}
 	}
-	return ""
+	return names
 }
 
 func resolveUsername(hint string) string {
