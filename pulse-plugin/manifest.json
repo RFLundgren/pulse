@@ -3,7 +3,7 @@
   "name": "Pulse",
   "id": "pulse",
   "description": "Monthly and Yearly listening wrap-ups for Navidrome.",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "author": "Richard Lundgren",
   "config": {
     "schema": {
@@ -12,7 +12,7 @@
         "username": {
           "type": "string",
           "title": "Navidrome Username",
-          "description": "Your Navidrome username. Scrobbles will be attributed to this user."
+          "description": "The Navidrome user the Pulse snapshot describes. Pulse stores one snapshot, so only this user's listening is shown; other users' plays are still recorded but not mixed in. Leave blank to use the admin user. Also used to attribute scrobbles that arrive without a username."
         },
         "timezone": {
           "type": "string",

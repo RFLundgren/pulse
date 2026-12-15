@@ -732,7 +732,18 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 		for k, v := range m {
 			pairs = append(pairs, kv{k, v})
 		}
-		sort.Slice(pairs, func(i, j int) bool { return pairs[i].v > pairs[j].v })
+		sort.Slice(pairs, func(i, j int) bool {
+			// A pair with an unknown source or origin says less than a recorded one, so it ranks
+			// below every fully recorded pair whatever its count.
+			ui, uj := pairHasUnknown(pairs[i].k), pairHasUnknown(pairs[j].k)
+			if ui != uj {
+				return uj
+			}
+			if pairs[i].v != pairs[j].v {
+				return pairs[i].v > pairs[j].v
+			}
+			return pairs[i].k < pairs[j].k
+		})
 		var out []SourceOriginItem
 		for i, p := range pairs {
 			if i >= n {
@@ -970,9 +981,9 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 		LongestSessionPart:      longestSessionPart,
 		DaysListened:            daysListened,
 		TotalDays:               totalDays,
-		SourceBreakdown:         topNItems(sourceCount, 8),
-		OriginBreakdown:         topNItems(originCount, 8),
-		PlaybackModeBreakdown:   topNItems(playbackModeCount, 4),
+		SourceBreakdown:         topNAttribution(sourceCount, 8),
+		OriginBreakdown:         topNAttribution(originCount, 8),
+		PlaybackModeBreakdown:   topNAttribution(playbackModeCount, 4),
 		SourceOriginMatrix:      topNSourceOrigin(sourceOriginCount, 8),
 		TopArtists:              topNItems(artistCount, 5),
 		TopTracks:               topTracks,
@@ -1907,6 +1918,15 @@ func runUpdate() {
 	}
 	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: found %d users with play logs", len(usernames)))
 
+	// The Pulse-Data playlist holds one payload keyed only by period, so it can describe one user.
+	// Snapshotting several used to let whichever user was processed last overwrite the others for
+	// each period - in random map order, so the numbers changed from run to run.
+	snapshotUser := snapshotUsername(adminUser, usernames)
+	if len(usernames) > 1 {
+		pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: snapshot is for user %q; ignoring %d other user(s) with play logs", snapshotUser, len(usernames)-1))
+	}
+	usernames = map[string]bool{snapshotUser: true}
+
 	lookbackYears := yearlyCount
 	if lookbackYears < 1 {
 		lookbackYears = 1
@@ -2067,6 +2087,81 @@ func (p *pulsePlugin) NowPlaying(req scrobbler.NowPlayingRequest) error {
 		lastKnownUser = req.Username
 	}
 	return nil
+}
+
+// topNAttribution ranks device/origin/playback-mode counts, with "unknown" always last. Plays logged
+// before attribution worked stay unknown for good and can outnumber real ones, so ranking by count
+// alone made "unknown" the headline (and the top_* value) for months. It is still listed, just below
+// every recorded value; ties break by name so the order is stable between runs.
+func topNAttribution(m map[string]int, n int) []RankedItem {
+	type kv struct {
+		k string
+		v int
+	}
+	pairs := make([]kv, 0, len(m))
+	for k, v := range m {
+		pairs = append(pairs, kv{k, v})
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		ui, uj := pairs[i].k == "unknown", pairs[j].k == "unknown"
+		if ui != uj {
+			return uj
+		}
+		if pairs[i].v != pairs[j].v {
+			return pairs[i].v > pairs[j].v
+		}
+		return pairs[i].k < pairs[j].k
+	})
+	var out []RankedItem
+	for i, p := range pairs {
+		if i >= n {
+			break
+		}
+		out = append(out, RankedItem{Name: p.k, Count: p.v})
+	}
+	return out
+}
+
+// pairHasUnknown reports whether a "source|origin" key has an unknown half.
+func pairHasUnknown(key string) bool {
+	parts := strings.SplitN(key, "|", 2)
+	for _, p := range parts {
+		if p == "unknown" {
+			return true
+		}
+	}
+	return false
+}
+
+// snapshotUsername picks the one user the Pulse-Data snapshot describes: the configured "username",
+// else the admin user, else (only when neither is set) the single known user, or the first by name
+// so the choice is at least stable between runs. The stored spelling of the name is preserved because
+// it is part of the KV keys.
+func snapshotUsername(adminUser string, known map[string]bool) string {
+	want := ""
+	if v, ok := pdk.GetConfig("username"); ok {
+		want = strings.TrimSpace(v)
+	}
+	if want == "" {
+		want = strings.TrimSpace(adminUser)
+	}
+	if want != "" {
+		for name := range known {
+			if strings.EqualFold(name, want) {
+				return name
+			}
+		}
+		return want
+	}
+	names := make([]string, 0, len(known))
+	for name := range known {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	if len(names) > 0 {
+		return names[0]
+	}
+	return ""
 }
 
 func resolveUsername(hint string) string {

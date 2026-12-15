@@ -111,7 +111,7 @@ Play music through any Subsonic-compatible app with scrobbling enabled. Pulse lo
 
 | Setting | Description | Default |
 |---|---|---|
-| **Navidrome Username** | Your Navidrome username. Scrobbles are attributed to this user if automatic detection fails. | — |
+| **Navidrome Username** | The user the Pulse snapshot describes. Pulse stores a single snapshot, so only this user's listening is shown; other users' plays are still recorded but are not mixed in. Leave blank to use the admin user. Also used to attribute scrobbles if automatic detection fails. | admin user |
 | **Time Zone** | Your IANA time zone name, e.g. `Australia/Sydney`, `Europe/London`, `America/New_York`. Peak day, time-of-day, hourly breakdowns and the week/month/year boundaries all follow it, including daylight saving. Takes priority over UTC Offset. | blank |
 | **UTC Offset (hours)** | Fallback when Time Zone is blank: a fixed offset that does not follow daylight saving. Examples: `10` for UTC+10, `-5` for UTC-5, `5.5` for UTC+5:30. If both are blank, plays are bucketed in UTC, so daytime listening in places far from UTC shows up as "Night". | UTC |
 | **Weekly Snapshots** | Generate a snapshot for each of the last 12 ISO weeks | Off |
