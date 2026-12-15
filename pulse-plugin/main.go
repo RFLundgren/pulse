@@ -177,10 +177,12 @@ var (
 	}
 	validEnhancedOrigins = map[string]bool{
 		"album":     true,
+		"artist":    true,
 		"playlist":  true,
 		"smart_mix": true,
 		"queue":     true,
 		"search":    true,
+		"radio":     true,
 		"unknown":   true,
 	}
 	validEnhancedPlaybackModes = map[string]bool{

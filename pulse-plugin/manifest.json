@@ -3,7 +3,7 @@
   "name": "Pulse",
   "id": "pulse",
   "description": "Monthly and Yearly listening wrap-ups for Navidrome.",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "author": "Richard Lundgren",
   "config": {
     "schema": {
