@@ -1354,6 +1354,7 @@ func fetchPlaylistTrackIDs(playlistID, adminUser string) map[string]bool {
 func fetchMoodTrackSets(adminUser string) map[string]map[string]bool {
 	body, err := subsonicCall("getPlaylists.view", adminUser)
 	if err != nil {
+		pdk.Log(pdk.LogWarn, "Pulse: getPlaylists failed while looking for mood playlists: "+err.Error())
 		return nil
 	}
 	var resp struct {
@@ -1367,40 +1368,158 @@ func fetchMoodTrackSets(adminUser string) map[string]map[string]bool {
 		} `json:"subsonic-response"`
 	}
 	if json.Unmarshal([]byte(body), &resp) != nil {
+		pdk.Log(pdk.LogWarn, "Pulse: could not read the playlist list while looking for mood playlists")
 		return nil
 	}
 	result := map[string]map[string]bool{}
+	matched := 0
 	for _, pl := range resp.SR.Playlists.Playlist {
 		if label := moodLabelFromPlaylist(pl.Name); label != "" {
+			matched++
 			if ids := fetchPlaylistTrackIDs(pl.ID, adminUser); len(ids) > 0 {
 				result[label] = ids
 			}
 		}
 	}
+	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: %d playlists visible, %d look like mood playlists, %d have tracks",
+		len(resp.SR.Playlists.Playlist), matched, len(result)))
 	return result
 }
 
-func fetchTagTrackIDsFor(endpoint, responseKey, tagParam string, adminUser string) map[string]bool {
-	body, err := subsonicCall(endpoint+"?tag="+url.QueryEscape(tagParam), adminUser)
+// aiTagCacheTTL is how long a played track's AI tags are trusted before they
+// are re-fetched. AI Auto-Tagging adds tags in a nightly scan, so a day is
+// fresh enough and keeps most runs to zero tag calls.
+const aiTagCacheTTL = 24 * time.Hour
+
+type aiTagCacheEntry struct {
+	TS   int64    `json:"ts"`
+	Tags []string `json:"tags"`
+}
+
+func aiTagCacheKey(trackID string) string { return "pulse:aitags:" + trackID }
+
+// fetchTrackAITags asks the server for the AI tags on one track. It is a light
+// call (tag names only), unlike getSongsByUserTag which returns every matching
+// song with full metadata.
+func fetchTrackAITags(trackID, adminUser string) ([]string, bool) {
+	body, err := subsonicCall("getUserTags.view?id="+url.QueryEscape(trackID), adminUser)
+	if err != nil {
+		return nil, false
+	}
+	var resp struct {
+		SR struct {
+			Status   string `json:"status"`
+			UserTags struct {
+				Tag []string `json:"tag"`
+			} `json:"userTags"`
+		} `json:"subsonic-response"`
+	}
+	if json.Unmarshal([]byte(body), &resp) != nil || resp.SR.Status != "ok" {
+		return nil, false
+	}
+	var tags []string
+	for _, t := range resp.SR.UserTags.Tag {
+		if t = strings.TrimSpace(t); t != "" {
+			tags = append(tags, t)
+		}
+	}
+	return tags, true
+}
+
+// fetchAITagTrackSets builds tag -> played-track-id sets from per-track AI tags.
+// Only tracks that actually appear in the play history are looked up, results
+// are cached in the KV store, and fetching stops at the deadline: tracks not
+// reached are simply picked up on the next run. This keeps a run inside
+// Navidrome's 5 minute scheduler-callback limit however big the tag set grows.
+func fetchAITagTrackSets(trackIDs map[string]bool, adminUser string, deadline time.Time) map[string]map[string]bool {
+	if len(trackIDs) == 0 {
+		return nil
+	}
+	started := time.Now()
+	ids := make([]string, 0, len(trackIDs))
+	for id := range trackIDs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = aiTagCacheKey(id)
+	}
+	cached, err := kvGetManyBatched(keys)
+	if err != nil {
+		cached = map[string][]byte{}
+	}
+
+	entries := make(map[string]aiTagCacheEntry, len(ids))
+	var missing, stale []string
+	for _, id := range ids {
+		var e aiTagCacheEntry
+		if data, ok := cached[aiTagCacheKey(id)]; ok && json.Unmarshal(data, &e) == nil {
+			entries[id] = e
+			if started.Sub(time.Unix(e.TS, 0)) > aiTagCacheTTL {
+				stale = append(stale, id)
+			}
+		} else {
+			missing = append(missing, id)
+		}
+	}
+
+	fetched := 0
+	for _, id := range append(missing, stale...) {
+		if time.Now().After(deadline) {
+			break
+		}
+		tags, ok := fetchTrackAITags(id, adminUser)
+		if !ok {
+			continue
+		}
+		e := aiTagCacheEntry{TS: time.Now().Unix(), Tags: tags}
+		entries[id] = e
+		data, _ := json.Marshal(e)
+		kvSet(aiTagCacheKey(id), data)
+		fetched++
+	}
+
+	result := map[string]map[string]bool{}
+	for id, e := range entries {
+		for _, tag := range e.Tags {
+			if result[tag] == nil {
+				result[tag] = map[string]bool{}
+			}
+			result[tag][id] = true
+		}
+	}
+	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: AI tags for %d tracks (%d fetched, %d still to fetch) in %s",
+		len(entries), fetched, len(missing)+len(stale)-fetched, time.Since(started).Round(time.Second)))
+	if len(result) == 0 {
+		return nil
+	}
+	return result
+}
+
+// fetchMyTagSongIDs returns the ids of the tracks carrying one of the caller's
+// hand-applied tags. Only the section we need is decoded: the envelope also
+// holds plain string fields (status, version, ...) which a nested-map type
+// rejects, and an error here used to discard every result.
+func fetchMyTagSongIDs(tag, username string) map[string]bool {
+	body, err := subsonicCall("getSongsByMyTag.view?tag="+url.QueryEscape(tag), username)
 	if err != nil {
 		return nil
 	}
-	var resp map[string]map[string]map[string][]struct {
-		ID string `json:"id"`
+	var resp struct {
+		SR struct {
+			Songs struct {
+				Song []struct {
+					ID string `json:"id"`
+				} `json:"song"`
+			} `json:"songsByMyTag"`
+		} `json:"subsonic-response"`
 	}
 	if json.Unmarshal([]byte(body), &resp) != nil {
 		return nil
 	}
-	sr := resp["subsonic-response"]
-	if sr == nil {
-		return nil
-	}
-	section := sr[responseKey]
-	if section == nil {
-		return nil
-	}
 	set := map[string]bool{}
-	for _, s := range section["song"] {
+	for _, s := range resp.SR.Songs.Song {
 		if s.ID != "" {
 			set[s.ID] = true
 		}
@@ -1408,35 +1527,7 @@ func fetchTagTrackIDsFor(endpoint, responseKey, tagParam string, adminUser strin
 	return set
 }
 
-func fetchAITagTrackSets(adminUser string) map[string]map[string]bool {
-	body, err := subsonicCall("getAllUserTags.view", adminUser)
-	if err != nil {
-		return nil
-	}
-	var resp struct {
-		SR struct {
-			UserTags struct {
-				Tag []string `json:"tag"`
-			} `json:"userTags"`
-		} `json:"subsonic-response"`
-	}
-	if json.Unmarshal([]byte(body), &resp) != nil {
-		return nil
-	}
-	tags := resp.SR.UserTags.Tag
-	if len(tags) == 0 {
-		return nil
-	}
-	result := map[string]map[string]bool{}
-	for _, tag := range tags {
-		if ids := fetchTagTrackIDsFor("getSongsByUserTag.view", "songsByUserTag", tag, adminUser); len(ids) > 0 {
-			result[tag] = ids
-		}
-	}
-	return result
-}
-
-func fetchMyTagTrackSets(username string) map[string]map[string]bool {
+func fetchMyTagTrackSets(username string, deadline time.Time) map[string]map[string]bool {
 	body, err := subsonicCall("getAllMyTags.view", username)
 	if err != nil {
 		return nil
@@ -1457,7 +1548,11 @@ func fetchMyTagTrackSets(username string) map[string]map[string]bool {
 	}
 	result := map[string]map[string]bool{}
 	for _, tag := range tags {
-		if ids := fetchTagTrackIDsFor("getSongsByMyTag.view", "songsByMyTag", tag, username); len(ids) > 0 {
+		if time.Now().After(deadline) {
+			pdk.Log(pdk.LogWarn, "Pulse: out of time fetching My Tags, remaining tags skipped this run")
+			break
+		}
+		if ids := fetchMyTagSongIDs(tag, username); len(ids) > 0 {
 			result[tag] = ids
 		}
 	}
@@ -1730,9 +1825,15 @@ func weekStart(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day()-wd+1, 0, 0, 0, 0, t.Location())
 }
 
+// tagFetchBudget is how long a run may spend gathering AI/My tag data, measured
+// from the start of the run. The rest of the 5 minute scheduler limit is left
+// for building and writing the snapshot.
+const tagFetchBudget = 150 * time.Second
+
 func runUpdate() {
+	runStart := time.Now()
 	pdk.Log(pdk.LogInfo, "Pulse: runUpdate called")
-	nowT := time.Now().UTC()
+	nowT := runStart.UTC()
 
 	weeklyCount := 0
 	if configBool("show_weekly", false) {
@@ -1863,7 +1964,10 @@ func runUpdate() {
 	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: mood playlists found: %d", len(moodTrackSets)))
 
 	// Phase 2.6: fetch AI tag track sets (system-wide, fetched once as admin).
-	aiTagTrackSets := fetchAITagTrackSets(adminUser)
+	// Navidrome kills a scheduler callback after 5 minutes, so tag enrichment
+	// gets a time budget; whatever is not reached is finished on the next run.
+	tagDeadline := runStart.Add(tagFetchBudget)
+	aiTagTrackSets := fetchAITagTrackSets(uniqueTrackIDs, adminUser, tagDeadline)
 	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: AI tags found: %d", len(aiTagTrackSets)))
 
 	// Phase 3: generate snapshots.
@@ -1877,7 +1981,7 @@ func runUpdate() {
 		podcasts := allPodcasts[username]
 
 		// My Tags are per-user.
-		myTagTrackSets := fetchMyTagTrackSets(username)
+		myTagTrackSets := fetchMyTagTrackSets(username, tagDeadline)
 
 		for i := 0; i < weeklyCount; i++ {
 			ws := weekStart(nowL.AddDate(0, 0, -i*7))
