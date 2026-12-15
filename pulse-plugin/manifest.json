@@ -3,7 +3,7 @@
   "name": "Pulse",
   "id": "pulse",
   "description": "Monthly and Yearly listening wrap-ups for Navidrome.",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "author": "Richard Lundgren",
   "config": {
     "schema": {
@@ -14,10 +14,15 @@
           "title": "Navidrome Username",
           "description": "Your Navidrome username. Scrobbles will be attributed to this user."
         },
+        "timezone": {
+          "type": "string",
+          "title": "Time Zone",
+          "description": "Your IANA time zone name, e.g. Australia/Sydney, Europe/London or America/New_York. Peak day, time of day and the week/month boundaries follow it, including daylight saving. Takes priority over UTC Offset. Leave blank to use the UTC offset below (or UTC if that is blank too)."
+        },
         "utc_offset_hours": {
           "type": "string",
           "title": "UTC Offset (hours)",
-          "description": "Your local UTC offset so peak day and time-of-day are shown in your timezone. Examples: 10 for UTC+10, -5 for UTC-5, 5.5 for UTC+5:30. Leave blank for UTC."
+          "description": "Fallback if Time Zone is blank. A fixed offset that does not follow daylight saving. Examples: 10 for UTC+10, -5 for UTC-5, 5.5 for UTC+5:30. Leave blank for UTC."
         },
         "show_weekly": {
           "type": "boolean",
@@ -60,6 +65,10 @@
             {
               "type": "Control",
               "scope": "#/properties/username"
+            },
+            {
+              "type": "Control",
+              "scope": "#/properties/timezone"
             },
             {
               "type": "Control",

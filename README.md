@@ -112,7 +112,8 @@ Play music through any Subsonic-compatible app with scrobbling enabled. Pulse lo
 | Setting | Description | Default |
 |---|---|---|
 | **Navidrome Username** | Your Navidrome username. Scrobbles are attributed to this user if automatic detection fails. | — |
-| **UTC Offset (hours)** | Your local UTC offset so peak day, time-of-day, and hourly breakdowns reflect your timezone. Examples: `10` for UTC+10, `-5` for UTC-5, `5.5` for UTC+5:30. Leave blank for UTC. | UTC |
+| **Time Zone** | Your IANA time zone name, e.g. `Australia/Sydney`, `Europe/London`, `America/New_York`. Peak day, time-of-day, hourly breakdowns and the week/month/year boundaries all follow it, including daylight saving. Takes priority over UTC Offset. | blank |
+| **UTC Offset (hours)** | Fallback when Time Zone is blank: a fixed offset that does not follow daylight saving. Examples: `10` for UTC+10, `-5` for UTC-5, `5.5` for UTC+5:30. If both are blank, plays are bucketed in UTC, so daytime listening in places far from UTC shows up as "Night". | UTC |
 | **Weekly Snapshots** | Generate a snapshot for each of the last 12 ISO weeks | Off |
 | **Monthly Snapshots** | Generate a snapshot for each of the last 6 calendar months | On |
 | **Yearly Snapshots** | Generate a snapshot for each of the last 3 calendar years | On |
@@ -627,7 +628,7 @@ Navidrome uses the filename as the plugin ID. If you uploaded `pulse-v2.ndp` it 
 | `users` | Identify the admin user for Subsonic API calls |
 | `subsonicapi` | Fetch track genres, artist artwork, AI/user tags; create and update the Pulse-Data playlist |
 | `scheduler` | Run every 5 minutes to generate updated snapshots |
-| `config` | Read the configured username, UTC offset, and period toggle settings |
+| `config` | Read the configured username, time zone / UTC offset, and period toggle settings |
 
 ---
 

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // embedded IANA zones: the wasm sandbox has no system zoneinfo
 
 	"github.com/navidrome/navidrome/plugins/pdk/go/host"
 	"github.com/navidrome/navidrome/plugins/pdk/go/lifecycle"
@@ -531,7 +532,18 @@ func listeningStreak(entries []PlayLogEntry, loc *time.Location) int {
 	return maxStreak
 }
 
+// localLocation resolves the time zone used to bucket plays into dayparts,
+// weekdays and weekly/monthly/yearly periods. Preference order: the IANA
+// "timezone" config (follows daylight saving), then the fixed
+// "utc_offset_hours" config, then UTC.
 func localLocation() *time.Location {
+	if name, ok := pdk.GetConfig("timezone"); ok && strings.TrimSpace(name) != "" {
+		name = strings.TrimSpace(name)
+		if loc, err := time.LoadLocation(name); err == nil {
+			return loc
+		}
+		pdk.Log(pdk.LogWarn, fmt.Sprintf("Pulse: unknown timezone %q, falling back to utc_offset_hours", name))
+	}
 	v, ok := pdk.GetConfig("utc_offset_hours")
 	if !ok || strings.TrimSpace(v) == "" {
 		return time.UTC
@@ -1708,13 +1720,14 @@ func buildGroupedItems(byDaypart map[int]map[string]int, topN int) []GroupedRank
 	return out
 }
 
-// weekStart returns the Monday of the ISO week containing t.
+// weekStart returns local midnight on the Monday of the ISO week containing t,
+// in t's own location.
 func weekStart(t time.Time) time.Time {
 	wd := int(t.Weekday())
 	if wd == 0 {
 		wd = 7
 	}
-	return time.Date(t.Year(), t.Month(), t.Day()-wd+1, 0, 0, 0, 0, time.UTC)
+	return time.Date(t.Year(), t.Month(), t.Day()-wd+1, 0, 0, 0, 0, t.Location())
 }
 
 func runUpdate() {
@@ -1855,6 +1868,10 @@ func runUpdate() {
 
 	// Phase 3: generate snapshots.
 	loc := localLocation()
+	pdk.Log(pdk.LogInfo, fmt.Sprintf("Pulse: bucketing plays in time zone %s", loc))
+	// Periods run from local midnight, so a Monday-morning play lands in the
+	// week the listener experienced rather than the previous UTC week.
+	nowL := nowT.In(loc)
 	for username, entries := range allEntries {
 		enhanced := allEnhanced[username]
 		podcasts := allPodcasts[username]
@@ -1863,7 +1880,7 @@ func runUpdate() {
 		myTagTrackSets := fetchMyTagTrackSets(username)
 
 		for i := 0; i < weeklyCount; i++ {
-			ws := weekStart(nowT.AddDate(0, 0, -i*7))
+			ws := weekStart(nowL.AddDate(0, 0, -i*7))
 			we := ws.AddDate(0, 0, 7)
 			year, week := ws.ISOWeek()
 			key := fmt.Sprintf("%d-W%02d", year, week)
@@ -1876,8 +1893,7 @@ func runUpdate() {
 		}
 
 		for i := 0; i < monthlyCount; i++ {
-			t := nowT.AddDate(0, -i, 0)
-			start := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+			start := time.Date(nowL.Year(), nowL.Month()-time.Month(i), 1, 0, 0, 0, 0, loc)
 			end := start.AddDate(0, 1, 0)
 			key := start.Format("2006-01")
 			pe := filterByPeriod(entries, start, end)
@@ -1889,8 +1905,7 @@ func runUpdate() {
 		}
 
 		for i := 0; i < yearlyCount; i++ {
-			t := nowT.AddDate(-i, 0, 0)
-			start := time.Date(t.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
+			start := time.Date(nowL.Year()-i, 1, 1, 0, 0, 0, 0, loc)
 			end := start.AddDate(1, 0, 0)
 			key := start.Format("2006")
 			pe := filterByPeriod(entries, start, end)
