@@ -84,7 +84,7 @@ Everything is built from your real scrobbles, **inside Navidrome's plugin sandbo
 ### 📱 Where and how you listen
 
 - **Device breakdown** — phone, tablet, Android Auto, Android TV, Windows desktop
-- **Origin breakdown** — album, artist, playlist, search, smart mix, radio or queue
+- **Origin breakdown** — album, artist, playlist, search, smart mix, radio, queue, library, folders or downloads
 - **Streamed vs downloaded** — and a **source × origin matrix** to spot patterns such as *"Windows Desktop → radio"*
 - Unrecorded plays are tucked away at the bottom of the list, so they never hide what *was* recorded
 
@@ -369,7 +369,7 @@ Podcast plays are **not** counted in `total_plays`, `total_minutes`, `top_artist
 When a scrobble request includes device and context metadata, Pulse stores an enhanced event alongside the standard play log entry. On each scheduler run these enhanced events are aggregated into source attribution fields:
 
 - **`source_breakdown`** — how plays break down by device type (phone, tablet, Auto, TV, desktop)
-- **`origin_breakdown`** — how plays break down by where playback was started (album, artist, playlist, search, smart mix, radio, queue)
+- **`origin_breakdown`** — how plays break down by where playback was started (album, artist, playlist, search, smart mix, radio, queue, library, folder, downloads)
 - **`playback_mode_breakdown`** — how plays break down between streamed and downloaded
 - **`source_origin_matrix`** — a cross-tab of every source+origin combination with its play count
 - **`top_source`**, **`top_origin`**, **`top_playback_mode`** — the single most common *recorded* value in each dimension
@@ -660,7 +660,7 @@ To populate the source attribution fields (`source_breakdown`, `origin_breakdown
 | Parameter | Description | Valid values |
 |---|---|---|
 | `nd_source` | The device type making the scrobble request | `android_phone`, `android_tablet`, `android_auto`, `android_tv`, `windows_desktop` |
-| `origin` | Where in the UI the playback was started | `album`, `artist`, `playlist`, `smart_mix`, `queue`, `search`, `radio` |
+| `origin` | Where in the UI the playback was started | `album`, `artist`, `playlist`, `smart_mix`, `queue`, `search`, `radio`, `library`, `folder`, `downloads` |
 | `playbackMode` | Whether the track was streamed or played from local storage | `streamed`, `downloaded` |
 
 Example scrobble request with all three parameters:
@@ -709,8 +709,9 @@ Unrecognised or missing values are normalised to `"unknown"` — they are still 
 | `longest_session_day` | string | | Day of the week the longest session fell on |
 | `longest_session_part` | string | | Time of day the longest session fell in (Morning/Afternoon/Evening/Night) |
 | `source_breakdown` | RankedItem[] | | Play counts by device type (see [Source attribution parameters](#source-attribution-parameters)). `unknown` is always last |
-| `origin_breakdown` | RankedItem[] | | Play counts by playback origin (album, artist, playlist, queue, search, smart_mix, radio). `unknown` is always last |
+| `origin_breakdown` | RankedItem[] | | Play counts by playback origin (album, artist, playlist, queue, search, smart_mix, radio, library, folder, downloads). `unknown` is always last |
 | `playback_mode_breakdown` | RankedItem[] | | Play counts by playback mode (streamed, downloaded). `unknown` is always last |
+| `source_by_content_type` | `{group, items[]}`[] | | Which devices each kind of listening came from. One group per content type: `music` (the device counts) and `podcast` (the player that streamed each episode, since a podcast play does not report a device). A group is left out when it has nothing in it |
 | `top_source` | string | | Most common recorded device type (`unknown` only if nothing was recorded) |
 | `top_origin` | string | | Most common recorded play origin |
 | `top_playback_mode` | string | | Most common recorded playback mode |
@@ -852,7 +853,7 @@ AI tags are populated by the [AI Auto-Tagging Plugin](https://github.com/RFLundg
 **Source attribution is all "unknown"**
 - The client must send `origin` and `playbackMode` (not just `nd_source`). If it only sends the device, origin and mode show `unknown`. Clients that send `nd_origin` / `nd_playback_mode` **only** are ignored by the server — update the client (Cirque Desktop sends both).
 - Plays recorded *before* the client started sending these details stay `unknown` permanently; Pulse can't backfill them. New plays are recorded properly, and `unknown` is always ranked last, so real values take the headline as soon as they exist.
-- Make sure you are on plugin v1.2.2 or later, which also recognises the `artist` and `radio` origins.
+- Make sure you are on plugin v1.2.2 or later, which also recognises the `artist` and `radio` origins, and v1.5.0 or later for `library`, `folder` and `downloads`.
 
 **One of my users has no Pulse**
 Each user gets their own recap only if they have listening history and the plugin is allowed to act for them. Check the log for `building Pulse for N user(s)` and any `could not write the snapshot for <user>` line. `not authorized for this plugin` means the user needs adding to Pulse's **Users** setting in Navidrome. If **Navidrome Username** is filled in, only that user is built — clear it to build everyone.
@@ -930,6 +931,7 @@ $z.Dispose()
 
 | Version | Highlights |
 |---|---|
+| **1.5.0** | **Source By Content** — a new `source_by_content_type` field that splits sources by music and podcasts. Recognises the `library`, `folder` and `downloads` playback origins that Cirque Desktop now reports |
 | **1.4.0** | **Per-user Pulse** — every user with listening history gets their own snapshot in their own private `Pulse-Data` playlist |
 | **1.3.0** | `unknown` device/origin/mode values always rank last and never headline the `top_*` fields |
 | **1.2.2** | Recognises the `artist` and `radio` playback origins |

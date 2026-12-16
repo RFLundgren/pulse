@@ -139,6 +139,7 @@ type Snapshot struct {
 	TopOrigin               string                 `json:"top_origin,omitempty"`
 	TopPlaybackMode         string                 `json:"top_playback_mode,omitempty"`
 	SourceOriginMatrix      []SourceOriginItem     `json:"source_origin_matrix,omitempty"`
+	SourceByContentType     []GroupedRankedItems   `json:"source_by_content_type,omitempty"`
 	Summary                 string                 `json:"summary"`
 	TopArtists              []RankedItem           `json:"top_artists"`
 	TopTracks               []RankedTrack          `json:"top_tracks,omitempty"`
@@ -183,6 +184,9 @@ var (
 		"queue":     true,
 		"search":    true,
 		"radio":     true,
+		"library":   true,
+		"folder":    true,
+		"downloads": true,
 		"unknown":   true,
 	}
 	validEnhancedPlaybackModes = map[string]bool{
@@ -985,6 +989,7 @@ func generateSnapshot(entries []PlayLogEntry, enhanced []EnhancedEventEntry, pod
 		OriginBreakdown:         topNAttribution(originCount, 8),
 		PlaybackModeBreakdown:   topNAttribution(playbackModeCount, 4),
 		SourceOriginMatrix:      topNSourceOrigin(sourceOriginCount, 8),
+		SourceByContentType:     sourceByContent("music", topNAttribution(sourceCount, 8)),
 		TopArtists:              topNItems(artistCount, 5),
 		TopTracks:               topTracks,
 		TopAlbums:               topNItems(albumCount, 5),
@@ -1156,6 +1161,18 @@ func applyPodcastStats(snap *Snapshot, podcasts []PodcastLogEntry, loc *time.Loc
 	snap.PodcastByDaypart = podcastByDaypart
 	snap.PodcastByPlayer = podcastByPlayer
 	snap.PodcastEpisodeDetails = episodeDetails
+	// A podcast play only reports the player that streamed it, so that is the
+	// "source" shown for podcasts in Source By Content.
+	snap.SourceByContentType = append(snap.SourceByContentType, sourceByContent("podcast", podcastByPlayer)...)
+}
+
+// sourceByContent wraps one content type's ranked sources as a snapshot group.
+// It returns nil when there is nothing to show so the group is left out.
+func sourceByContent(contentType string, sources []RankedItem) []GroupedRankedItems {
+	if len(sources) == 0 {
+		return nil
+	}
+	return []GroupedRankedItems{{Group: contentType, Items: sources}}
 }
 
 const (
